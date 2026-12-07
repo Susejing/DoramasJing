@@ -205,7 +205,24 @@
 // Si tampoco pesca: la fuente dlat se RETIRA (su dueño ya lo pidió y el
 // diagnóstico estará completo: REST viva, metadata negada de verdad).
 
-// v0.3.12 «EL PORTERO DEL NAVEGADOR» (7 dic 2026, log largo del teléfono):
+// v0.3.13 «EL TEXTO CONFIESA» (7 dic 2026, prueba del teléfono de la
+// 0.3.12 + sondeas): la verificación desde fuera mostró que la ficha de
+// kdla RENDERIZADA sí lista «Episodio 1..N» (open_url la leyó), pero el
+// teléfono traía la ficha sin __NEXT_DATA__ (kdla es Next.js App Router:
+// los datos viajan en los bloques self.__next_f, no en __NEXT_DATA__).
+// CURAS: (1) kdlaEpisodiosDeHtml cosecha en CUATRO frentes: __NEXT_DATA__
+// (si reaparece), el VUELO __next_f unido y escapado (pares
+// seasonNumber/episodeNumber), ANCLAS cuyo texto dice «Episodio/
+// Capítulo» (con temporada heredada de los rótulos «Temporada N» y NxM
+// del href) y TEXTO pelado del DOM (refs provisionales). (2) Las sondeas
+// de TODAS las fuentes vuelcan MENCIONES (contexto crudo alrededor de
+// Episodio/Capítulo/temporada/api/__next_f) — delatan cómo cada sitio
+// lista y enlaza los capítulos. (3) La sondea de kdla incluye la ficha
+// real de «Mi némesis» (/drama/303143). (4) yandi: mensaje honesto nuevo
+// (la ficha abrió, no publicó anclas). (5) dlat: captura 18 s (avisa
+// antes). El reproductor de kdla sigue honesto hasta conocer el enlace.
+
+const VERSION = '0.3.13';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -222,7 +239,7 @@
 // vuelta del HTML renderizado por el navegador. Las sondeas reportan
 // si la página trae __NEXT_DATA__. resolver kdla sigue honesto.
 
-const VERSION = '0.3.12';
+
 
 const BASE_KDLA = 'https://kdramas.lat';
 const BASE_YANDI = 'https://yandispoiler.net';
@@ -469,6 +486,14 @@ async function sondeaFuente(nombre, base, destinos, patron, objetivo) {
       /* v0.3.12: la huella de Next.js — si la página trae __NEXT_DATA__,
        * los capítulos de kdla viajan en ese JSON (cura del 0.3.12). */
       log('sonda ' + nombre + d + ': __NEXT_DATA__ ' + (/id="__NEXT_DATA__"/i.test(t) ? 'PRESENTE' : 'ausente'));
+      /* v0.3.13: menciones del objetivo — contexto crudo alrededor de
+       * «Episodio/Capítulo/temporada/api/__next_f»: delata CÓMO el sitio
+       * lista y ENLAZA los capítulos (anclas, botones o ruta de datos). */
+      const menc = [];
+      const reM = /(Episodio|Cap[íi]tulo|[Tt]emporada|seasonNumber|episodeNumber|__next_f|\/api\/)[^\n]{0,150}/gi;
+      let mm;
+      while ((mm = reM.exec(t)) !== null && menc.length < 6) menc.push(mm[0].replace(/\s+/g, ' ').slice(0, 170));
+      if (menc.length) log('sonda ' + nombre + d + ' menciones (' + menc.length + '): ' + menc.join(' ;; ').slice(0, 900));
       log('sonda ' + nombre + d + ': ' + motivoDeR(r) + ', ' + t.length + ' letras, ' + v + ', anclas-serie: ' + (inv.length ? inv.join(' | ').slice(0, 500) : 'NINGUNA'));
       if (imgs.length) log('sonda ' + nombre + ' imágenes ' + d + ': ' + imgs.join(' | ').slice(0, 500));
       if (inv.length) log('sonda ' + nombre + ' huérfana ' + d + ': ' + huella);
@@ -693,18 +718,65 @@ function kdlaEpisodiosDeHtml(t) {
       if (hallados.length) log('kdla episodios: __NEXT_DATA__ confesó ' + hallados.length + ' candidatos (' + eps.length + ' válidos)');
     } catch (eJ) { log('kdla episodios: __NEXT_DATA__ presente pero no parseó: ' + ((eJ && eJ.message) || eJ)); }
   }
-  /* 2) anclas genéricas de capítulo (camino con capitul/episod/ver) */
+  /* 2) vuelo RSC de App Router (self.__next_f.push): los datos de la
+   * página viajan como strings escapados; unirlos y cazar pares
+   * seasonNumber/episodeNumber. */
   if (!eps.length) {
-    const re = /href\s*=\s*["'](?:https?:\/\/[^"']+)?\/[^\s"']*?(?:capitul|episod)[^\s"']*\/([^"'?#]+)["']/gi;
-    let m;
-    while ((m = re.exec(html)) !== null && eps.length < 300) {
-      const cola = m[1];
-      const mx = /(\d+)x(\d+)/.exec(cola);
-      const mNum = /(\d+)(?:\/?)$/.exec(cola.replace(/\/$/, ''));
-      if (mx) empuja(parseInt(mx[1], 10), parseInt(mx[2], 10), cola.replace(/\/$/, ''), '');
-      else if (mNum) empuja(1, parseInt(mNum[1], 10), cola.replace(/\/$/, ''), '');
+    const trozos = [];
+    const reF = /self\.__next_f\.push\(\s*\[1,\s*"((?:[^"\\]|\\.)*)"\s*\]\)/g;
+    let mf;
+    while ((mf = reF.exec(html)) !== null && trozos.length < 500) trozos.push(mf[1]);
+    if (trozos.length) {
+      try {
+        /* el vuelo puede traer escapes que JSON pelado no traga (\\',
+         * controles): si JSON.parse se atraganta, des-escape tolerante
+         * — para el REGEX basta con devolver \" a comillas. */
+        let vuelo;
+        try { vuelo = JSON.parse('"' + trozos.join('') + '"'); }
+        catch (eJ2) { vuelo = trozos.join('').replace(/\\"/g, '"'); }
+        let tempCtx = 1;
+        const reV = /"(seasonNumber|episodeNumber|season|episode)"\s*:\s*(\d+)/g;
+        let mv;
+        while ((mv = reV.exec(vuelo)) !== null && eps.length < 300) {
+          if (mv[1] === 'seasonNumber' || mv[1] === 'season') { tempCtx = parseInt(mv[2], 10) || 1; continue; }
+          empuja(tempCtx, parseInt(mv[2], 10), tempCtx + 'x' + mv[2], 'Episodio ' + mv[2]);
+        }
+        if (eps.length) log('kdla episodios: el vuelo __next_f confesó ' + eps.length + ' episodios (temporada ' + tempCtx + ' al corte)');
+      } catch (eV) { log('kdla episodios: el vuelo __next_f presente (' + trozos.length + ' trozos) pero no parseó: ' + ((eV && eV.message) || eV)); }
     }
-    if (eps.length) log('kdla episodios: ' + eps.length + ' capítulos cosechados de anclas del HTML');
+  }
+  /* 3) anclas cuyo TEXTO dice Episodio/Capítulo (el navegador renderiza
+   * la ficha: la lista vive como texto/enlaces, no como JSON). */
+  if (!eps.length) {
+    let tempCtx = 1;
+    const reA = /<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]{0,300}?)<\/a>/gi;
+    let ma;
+    while ((ma = reA.exec(html)) !== null && eps.length < 300) {
+      const texto = limpio(ma[2]);
+      const mTemp = /(?:Temporada|Season)\s*(\d+)/i.exec(texto);
+      if (mTemp && !/episodio|cap[íi]tulo/i.test(texto)) { tempCtx = parseInt(mTemp[1], 10) || 1; continue; }
+      const mEp = /(?:Episodio|Cap[íi]tulo)\s*(\d+)/i.exec(texto);
+      if (!mEp) continue;
+      const num = parseInt(mEp[1], 10);
+      const mX = /(\d+)x(\d+)/.exec(ma[1]);
+      const temp = mX ? parseInt(mX[1], 10) : tempCtx;
+      const refId = String(ma[1]).replace(/^https?:\/\/[^/]+/, '').replace(/^\/+|\/+$/g, '').replace(/[^a-z0-9-]/gi, '-') || temp + 'x' + num;
+      empuja(temp, num, refId, texto.slice(0, 120));
+    }
+    if (eps.length) log('kdla episodios: ' + eps.length + ' anclas de episodio cosechadas del HTML renderizado');
+  }
+  /* 4) texto pelado del DOM: «Episodio N» como nodo de texto (la ficha
+   * renderizada los muestra aunque sean botones sin ancla). La temporada
+   * viene de los rótulos «Temporada N» vistos hasta el momento. */
+  if (!eps.length) {
+    let tempCtx = 1;
+    const reT = /(?:Temporada|Season)\s*(\d+)|>\s*(?:Episodio|Cap[íi]tulo)\s+(\d+)\s*</gi;
+    let mt;
+    while ((mt = reT.exec(html)) !== null && eps.length < 300) {
+      if (mt[1]) { tempCtx = parseInt(mt[1], 10) || 1; continue; }
+      empuja(tempCtx, parseInt(mt[2], 10), tempCtx + 'x' + mt[2], 'Episodio ' + mt[2]);
+    }
+    if (eps.length) log('kdla episodios: ' + eps.length + ' episodios cosechados del TEXTO renderizado (refs provisionales, sin enlaces aún)');
   }
   return eps;
 }
@@ -798,8 +870,9 @@ registrarFuente({
     }
     if (!eps.length) {
       const nx = /id="__NEXT_DATA__"/.test(String(r && r.text));
-      log('kdla episodios ' + slug + ': sin cosecha (ficha ' + (r && r.text ? String(r.text).length : 0) + ' letras, __NEXT_DATA__ ' + (nx ? 'PRESENTE' : 'ausente') + ') — la sondea de la ficha puede revelar el patrón');
-      throw errorDe('unavailable', 'kdla episodios sin patrón aún', 'Kdramas.lat aún no confiesa sus capítulos desde el teléfono. Prueba este título en DoramasLatinoX o Yandispoiler (y corríe la sondea de Kdramas.lat: esa huella afina el parser).');
+      const rsc = /self\.__next_f\.push/.test(String(r && r.text));
+      log('kdla episodios ' + slug + ': sin cosecha (ficha ' + (r && r.text ? String(r.text).length : 0) + ' letras, __NEXT_DATA__ ' + (nx ? 'PRESENTE' : 'ausente') + ', vuelo __next_f ' + (rsc ? 'PRESENTE' : 'ausente') + ') — la sondea de la ficha delata el camino');
+      throw errorDe('unavailable', 'kdla episodios sin patrón aún', 'Kdramas.lat renderiza los capítulos pero el teléfono aún no los pesca. Corre la sondea de Kdramas.lat (ahora vuelca las menciones de «Episodio») y prueba este título en las otras fuentes.');
     }
     return eps;
   },
@@ -981,7 +1054,7 @@ registrarFuente({
     if (!eps.length) {
       eps = await episodiosYandiCosecha(r1, slug);
     }
-    if (!eps.length) throw errorDe('unavailable', 'yandi episodios cerrados', 'Yandispoiler sigue bloqueando las lecturas (503). Prueba este título en Kdramas.lat o DoramasLatinoX.');
+    if (!eps.length) throw errorDe('unavailable', 'yandi episodios cerrados', 'Yandispoiler abrió la ficha pero no publicó anclas de episodios (cambió su estructura). Corre la sondea de Yandispoiler (ahora vuelca las menciones de «Episodio») y prueba este título en DoramasLatinoX.');
     return eps;
   },
 
@@ -1242,7 +1315,9 @@ registrarFuente({
        * playable» — el sitio arma el reproductor tras JavaScript y la
        * captura dormida no pesca nada); captureAll pescar TODOS los
        * servidores (el menú «Servidor» gana repuestos). */
-      const opts = { timeoutMs: 25000, autoplay: true };
+      /* v0.3.13: 18 s en vez de 25 — la captura que va a fallar avisa
+       * antes y el usuario no se queda girando media eternidad. */
+      const opts = { timeoutMs: 18000, autoplay: true };
       if (kino.browser.captureAll === true) {
         opts.captureAll = true;
       }
@@ -1805,7 +1880,7 @@ async function action(key) {
   if (key === 'sondaKdla') {
     /* Huella 21 nov: catálogo /series y fichas /drama/NNNNN (el 404 de
      * /serie/ y /dramas ya confesado). La ficha real revela episodios. */
-    const destinos = ['/', '/series', '/drama/70754', '/buscar?q=amor'];
+    const destinos = ['/', '/series', '/drama/70754', '/drama/303143', '/buscar?q=amor'];
     return { message: await sondeaFuente('Kdramas.lat', BASE_KDLA, destinos, PATRON_KDLA, 'capitulo|episodio') };
   }
   if (key === 'sondaYandi') {

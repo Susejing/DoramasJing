@@ -1,10 +1,10 @@
 {
   "id": "doramasjing",
   "name": "DoramasJing",
-  "version": "0.3.12",
+  "version": "0.3.13",
   "apiVersion": 20,
   "entry": "plugin.js",
-  "description": "Doramas en latino y subtitulado: búsqueda, Inicio, catálogo, fichas, episodios y reproductor en tres fuentes (Kdramas.lat, Yandispoiler y DoramasLatinoX). La 0.3.12 porta el navegador oculto: candado de una página, memoria primero en la pantalla y el Inicio, cosecha del slug vecino en Yandispoiler y primer intento real de capítulos en Kdramas.lat (__NEXT_DATA__ + navegador). El sello de Susejing.",
+  "description": "Doramas en latino y subtitulado: búsqueda, Inicio, catálogo, fichas, episodios y reproductor en tres fuentes (Kdramas.lat, Yandispoiler y DoramasLatinoX). La 0.3.13 lee la lista de capítulos que Kdramas.lat renderiza (vuelo __next_f, anclas y texto), sondeas que delatan los enlaces, y captura más rápida. El sello de Susejing.",
   "author": "Susejing",
   "homepage": "https://github.com/Susejing/DoramasJing",
   "visualBrowser": true,
