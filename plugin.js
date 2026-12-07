@@ -205,7 +205,24 @@
 // Si tampoco pesca: la fuente dlat se RETIRA (su dueño ya lo pidió y el
 // diagnóstico estará completo: REST viva, metadata negada de verdad).
 
-const VERSION = '0.3.11';
+// v0.3.12 «EL PORTERO DEL NAVEGADOR» (7 dic 2026, log largo del teléfono):
+// cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
+// UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
+// «busy: another hidden page is open»; ahora hay candado y tope de 9 s
+// por página. (2) MEMORIA PRIMERO en la pantalla propia (que no tiene
+// permiso del navegador: su intento llenaba el Registro de not_allowed)
+// y respaldo de memoria en el Inicio (escuela Gallery 1.3.0). (3) YANDI
+// VECINO: la ficha lista episodios bajo OTRO slug — /episodios/slug-NxM/
+// daba 404 («뿌리깊은 나무»); ahora se cosechan las anclas de la ficha y
+// de la búsqueda (?s= con espacios) y el vecino confiesa la lista
+// completa (misma escuela del slug vecino que curó a dlat en la 0.2.2).
+// (4) KDLA INTENTA DE VERDAD: el sitio VIVE (verificado desde fuera el
+// 7 dic; el 503 es Cloudflare contra el fetch de Kino) — la ficha se
+// cosecha con __NEXT_DATA__ de Next.js, anclas de capítulo y la segunda
+// vuelta del HTML renderizado por el navegador. Las sondeas reportan
+// si la página trae __NEXT_DATA__. resolver kdla sigue honesto.
+
+const VERSION = '0.3.12';
 
 const BASE_KDLA = 'https://kdramas.lat';
 const BASE_YANDI = 'https://yandispoiler.net';
@@ -272,6 +289,19 @@ function puenteDe(url) {
   return 'https://' + m[1].replace(/\./g, '-') + '.translate.goog' + camino + sep + '_x_tr_sl=auto&_x_tr_tl=es&_x_tr_hl=es';
 }
 
+/* v0.3.12 «EL PORTERO DEL NAVEGADOR»: el navegador oculto de Kino admite
+ * UNA sola página a la vez — dos fuentes corriendo en paralelo producían
+ * «busy: another hidden page is open» y quemaban el presupuesto de 20 s
+ * del Inicio. Candado: si ya hay página abierta, este peldaño se salta
+ * (mejor honesto y rápido que atascado). Y su tope de tiempo baja a 9 s:
+ * un navegador lento no puede comerse el turno entero. */
+let navegadorPagina = null;
+function navegadorOcupado() { return navegadorPagina != null; }
+function conNavegadorOculto(fn) {
+  navegadorPagina = (async () => { try { return await fn(); } finally { navegadorPagina = null; } })();
+  return navegadorPagina;
+}
+
 async function traerEnCrudo(url, opts) {
   const o = opts || {};
   let r = null;
@@ -310,9 +340,9 @@ async function traerEnCrudo(url, opts) {
    * el navegador oculto de Kino. Solo con la persona en la app y desde
    * search/home/browse/episodes/resolve — los sondeos marcan escalera:false. */
   const escalera = o.escalera !== false;
-  if ((r == null || (r && !r.ok)) && escalera && kino.browser && typeof kino.browser.page === 'function') {
+  if ((r == null || (r && !r.ok)) && escalera && !navegadorOcupado() && kino.browser && typeof kino.browser.page === 'function') {
     try {
-      const p = await kino.browser.page(url, { timeoutMs: o.timeoutMs || 12000 });
+      const p = await conNavegadorOculto(() => kino.browser.page(url, { timeoutMs: Math.min(o.timeoutMs || 12000, 9000) }));
       const htmlN = p && p.html ? String(p.html) : '';
       const stN = (p && p.status) != null ? (p && p.status) : 200;
       /* v0.2.2 (Registro V, 21:50): el navegador trajo una carta de «no
@@ -340,7 +370,11 @@ function motivoDeR(r) {
 function motivos(r) { return motivoDeR(r); }
 
 async function traerPagina(url, opts) {
-  const o = opts || {};
+  /* v0.3.12: acepta número (tope ms) u objeto; `sinNavegador` corta la
+   * escalera (la pantalla propia no tiene permiso del navegador oculto:
+   * pedirlo solo llena el Registro de not_allowed). */
+  const o = typeof opts === 'number' ? { timeoutMs: opts } : (opts || {});
+  if (o.sinNavegador) o.escalera = false;
   try {
     const r = await traerEnCrudo(url, o);
     let text = '';
@@ -432,6 +466,9 @@ async function sondeaFuente(nombre, base, destinos, patron, objetivo) {
       while ((mi = reImg.exec(t)) !== null && imgs.length < 4) {
         if (imgs.indexOf(mi[0]) < 0) imgs.push(mi[0]);
       }
+      /* v0.3.12: la huella de Next.js — si la página trae __NEXT_DATA__,
+       * los capítulos de kdla viajan en ese JSON (cura del 0.3.12). */
+      log('sonda ' + nombre + d + ': __NEXT_DATA__ ' + (/id="__NEXT_DATA__"/i.test(t) ? 'PRESENTE' : 'ausente'));
       log('sonda ' + nombre + d + ': ' + motivoDeR(r) + ', ' + t.length + ' letras, ' + v + ', anclas-serie: ' + (inv.length ? inv.join(' | ').slice(0, 500) : 'NINGUNA'));
       if (imgs.length) log('sonda ' + nombre + ' imágenes ' + d + ': ' + imgs.join(' | ').slice(0, 500));
       if (inv.length) log('sonda ' + nombre + ' huérfana ' + d + ': ' + huella);
@@ -607,6 +644,71 @@ function primerBloqueConImagen(html) {
   return m ? m[0] : '';
 }
 
+/* v0.3.12 «LA FICHA CONFIESA SUS CAPÍTULOS»: kdla es Next.js — el listado
+ * viaja por JavaScript, pero el HTML renderizado (el navegador oculto lo
+ * trae entero: el Inicio ya lo abre) suele contener el JSON __NEXT_DATA__
+ * y/o anclas de capítulo. Cosecha en dos frentes:
+ *   1) __NEXT_DATA__ embebido: caminar el árbol buscando objetos con
+ *      pinta de episodio (episode/number + season) — la forma TMDB.
+ *   2) anclas /capitulo|/episodio|/ver/... con NxM o número final.
+ * Si nada aparece: [] y el mensaje honesto de siempre. */
+function kdlaEpisodiosDeHtml(t) {
+  const html = String(t || '');
+  const eps = [];
+  const vistos = {};
+  function empuja(temp, num, ref, title) {
+    if (!Number.isFinite(temp) || !Number.isFinite(num) || temp < 0 || num <= 0) return;
+    const clave = temp + 'x' + num;
+    if (vistos[clave]) return;
+    vistos[clave] = 1;
+    eps.push({ season: temp, number: num, ref: 'kdla:' + ref, title: (title ? String(title).slice(0, 120) : 'Episodio ' + num) });
+  }
+  /* 1) __NEXT_DATA__ */
+  const mN = /<script[^>]+id="__NEXT_DATA__"[^>]*>([\s\S]+?)<\/script>/i.exec(html);
+  if (mN) {
+    try {
+      const j = JSON.parse(mN[1]);
+      const hallados = [];
+      (function camina(n, prof, tempCtx) {
+        if (!n || prof > 14 || hallados.length > 400) return;
+        if (Array.isArray(n)) { for (const x of n) camina(x, prof + 1, tempCtx); return; }
+        if (typeof n === 'object') {
+          /* v0.3.12: la temporada puede vivir en la TEMPORADA que contiene
+           * los episodios (no en cada episodio) — heredarla al bajar. */
+          let ctx = tempCtx;
+          const tempPropia = n.season_number != null ? n.season_number : (n.season != null ? n.season : (n.seasonNumber != null ? n.seasonNumber : null));
+          if (tempPropia != null) ctx = Number(tempPropia);
+          const numEp = n.episode_number != null ? n.episode_number : (n.number != null ? n.number : (n.episode != null ? n.episode : null));
+          if (numEp != null && (typeof numEp === 'number' || /^\d+$/.test(String(numEp)))) {
+            const numN = Number(numEp);
+            /* el «number» de una SERIE (1) no es un episodio: solo vale
+             * acompañado de pinta de episodio o de temporada heredada */
+            const pinta = n.episode_number != null || n.episode != null || ctx != null;
+            if (pinta) hallados.push({ temp: ctx != null ? ctx : 1, num: numN, titulo: n.title || n.name || '' });
+          }
+          for (const k of Object.keys(n)) camina(n[k], prof + 1, ctx);
+        }
+      })(j, 0, null);
+      for (const h of hallados) empuja(h.temp, h.num, h.temp + 'x' + h.num, h.titulo);
+      if (hallados.length) log('kdla episodios: __NEXT_DATA__ confesó ' + hallados.length + ' candidatos (' + eps.length + ' válidos)');
+    } catch (eJ) { log('kdla episodios: __NEXT_DATA__ presente pero no parseó: ' + ((eJ && eJ.message) || eJ)); }
+  }
+  /* 2) anclas genéricas de capítulo (camino con capitul/episod/ver) */
+  if (!eps.length) {
+    const re = /href\s*=\s*["'](?:https?:\/\/[^"']+)?\/[^\s"']*?(?:capitul|episod)[^\s"']*\/([^"'?#]+)["']/gi;
+    let m;
+    while ((m = re.exec(html)) !== null && eps.length < 300) {
+      const cola = m[1];
+      const mx = /(\d+)x(\d+)/.exec(cola);
+      const mNum = /(\d+)(?:\/?)$/.exec(cola.replace(/\/$/, ''));
+      if (mx) empuja(parseInt(mx[1], 10), parseInt(mx[2], 10), cola.replace(/\/$/, ''), '');
+      else if (mNum) empuja(1, parseInt(mNum[1], 10), cola.replace(/\/$/, ''), '');
+    }
+    if (eps.length) log('kdla episodios: ' + eps.length + ' capítulos cosechados de anclas del HTML');
+  }
+  return eps;
+}
+
 /* ---------- fuente: kdramas.lat ---------- */
 
 registrarFuente({
@@ -673,11 +775,33 @@ registrarFuente({
     return infoDePaginaSerie(r.text, slug, 'Kdramas.lat', BASE_KDLA);
   },
 
-  async episodios() {
-    /* v0.2.1: la ficha de kdla no trae capítulos en el HTML crudo (el
-     * listado viaja por JS). [] hace que Kino diga «lista no válida»:
-     * caer con mensaje honesto es la mejor escuela. */
-    throw errorDe('unavailable', 'kdla episodios sin patrón aún', 'Kdramas.lat aún no confiesa sus capítulos (los sondeos siguen buscando). Prueba este título en DoramasLatinoX o Yandispoiler.');
+  async episodios(slug) {
+    /* v0.3.12: PRIMERO la cosecha — la ficha viaja con escalera completa
+     * (fetch ▸ puente ▸ navegador, que la renderiza entera) y sobre ese
+     * HTML corre kdlaEpisodiosDeHtml (__NEXT_DATA__ + anclas). Si ni así
+     * confiesa, el mensaje honesto queda con diagnóstico nuevo. */
+    const r = await traerPagina(BASE_KDLA + '/drama/' + slug, 12000);
+    let eps = r && r.ok ? kdlaEpisodiosDeHtml(r.text) : [];
+    if (!eps.length && kino.browser && typeof kino.browser.page === 'function' && !navegadorOcupado()) {
+      /* segunda vuelta: el HTML RENDERIZADO (el fetch pelado puede traer
+       * la ficha sin el listado; el navegador lo ejecuta) */
+      try {
+        const p = await conNavegadorOculto(() => kino.browser.page(BASE_KDLA + '/drama/' + slug, { timeoutMs: 10000 }));
+        const tN = p && p.html ? String(p.html) : '';
+        if (tN.length > 500) {
+          eps = kdlaEpisodiosDeHtml(tN);
+          if (eps.length) log('kdla episodios ' + slug + ': la lista apareció en el HTML del navegador (' + tN.length + ' letras)');
+        }
+      } catch (eN) {
+        log('kdla episodios ' + slug + ': el navegador no pudo: ' + ((eN && eN.code) || (eN && eN.message) || eN));
+      }
+    }
+    if (!eps.length) {
+      const nx = /id="__NEXT_DATA__"/.test(String(r && r.text));
+      log('kdla episodios ' + slug + ': sin cosecha (ficha ' + (r && r.text ? String(r.text).length : 0) + ' letras, __NEXT_DATA__ ' + (nx ? 'PRESENTE' : 'ausente') + ') — la sondea de la ficha puede revelar el patrón');
+      throw errorDe('unavailable', 'kdla episodios sin patrón aún', 'Kdramas.lat aún no confiesa sus capítulos desde el teléfono. Prueba este título en DoramasLatinoX o Yandispoiler (y corríe la sondea de Kdramas.lat: esa huella afina el parser).');
+    }
+    return eps;
   },
 
   async resolver() {
@@ -707,6 +831,74 @@ function episodiosYandi(html, slug) {
     out.push({ season: temp, number: num, ref: 'yandi:' + id, title: 'Episodio ' + num });
   }
   return out;
+}
+
+/* v0.3.12: la MISMA lista, sin exigir el slug exacto — para re-leer la
+ * página de un vecino cuyo slug interno difiere del de la ficha. */
+function episodiosYandiDe(html, patronSlug) {
+  const t = String(html || '');
+  const re = new RegExp('href\\s*=\\s*["\'](?:https?:\\/\\/(?:www\\.)?yandispoiler\\.net)?\\/episodios\\/(' + patronSlug + '-\\d+x\\d+)\\/?["\']', 'gi');
+  const out = [];
+  const vistos = {};
+  let m;
+  while ((m = re.exec(t)) !== null && out.length < 200) {
+    const id = m[1];
+    if (vistos[id]) continue;
+    vistos[id] = 1;
+    const nM = /(\d+)x(\d+)$/.exec(id);
+    const temp = nM ? parseInt(nM[1], 10) : 1;
+    const num = nM ? parseInt(nM[2], 10) : out.length + 1;
+    out.push({ season: temp, number: num, ref: 'yandi:' + id, title: 'Episodio ' + num });
+  }
+  return out;
+}
+
+/* v0.3.12 (escuela del slug vecino de dlat, 0.2.2): la ficha de yandi
+ * puede listar sus episodios bajo OTRO slug (el interno del sitio) — por
+ * eso /series/<slug>/ traía la ficha pero /episodios/<slug>-NxM/ daba
+ * 404 (log 18:32, «뿌리깊은 나무»). Cosechar CUALQUIER ancla
+ * /episodios/<slug>-NxM/ de la página; vecinosOrdenados() (ya definida
+ * para dlat) los ordena por palabras compartidas con el slug pedido. */
+function vecinosDeEpisodioYandi(html) {
+  const t = String(html || '');
+  const re = /href\s*=\s*["'](?:https?:\/\/(?:www\.)?yandispoiler\.net)?\/episodios\/([a-z0-9][a-z0-9-]*-\d+x\d+)\/?["']/gi;
+  const vistos = {};
+  const out = [];
+  let m;
+  while ((m = re.exec(t)) !== null && out.length < 20) {
+    const id = m[1];
+    if (vistos[id]) continue;
+    vistos[id] = 1;
+    const baseM = /^(.*?)-(\d+)x(\d+)$/.exec(id);
+    out.push({ id: id, slug: baseM ? baseM[1] : id });
+  }
+  return out;
+}
+
+/* La cosecha completa de yandi: ficha ▸ vecinos de la ficha ▸ búsqueda
+ * (?s= con espacios, WordPress ignora los guiones) ▸ vecinos de la
+ * búsqueda. Cada peldaño anota en el Registro lo que confesó. */
+async function episodiosYandiCosecha(r1, slug) {
+  let eps = r1 && r1.ok ? episodiosYandi(r1.text, slug) : [];
+  if (eps.length) return eps;
+  const vecinosFicha = vecinosOrdenados(vecinosDeEpisodioYandi(r1 && r1.text), slug);
+  for (let i = 0; i < vecinosFicha.length && i < 3 && !eps.length; i++) {
+    const v = vecinosFicha[i];
+    const rv = await traerPagina(BASE_YANDI + '/episodios/' + v.id + '/', 10000);
+    eps = rv && rv.ok ? episodiosYandiDe(rv.text, v.slug) : [];
+    if (eps.length) log('yandi episodios ' + slug + ': el vecino ' + v.id + ' confesó la lista (' + eps.length + ' episodios)');
+  }
+  if (!eps.length) {
+    const rq = await traerPagina(BASE_YANDI + '/?s=' + encodeURIComponent(String(slug).replace(/-/g, ' ')), 10000);
+    const vecinosQ = vecinosOrdenados(vecinosDeEpisodioYandi(rq && rq.text), slug);
+    for (let i = 0; i < vecinosQ.length && i < 2 && !eps.length; i++) {
+      const v = vecinosQ[i];
+      const rv = await traerPagina(BASE_YANDI + '/episodios/' + v.id + '/', 10000);
+      eps = rv && rv.ok ? episodiosYandiDe(rv.text, v.slug) : [];
+      if (eps.length) log('yandi episodios ' + slug + ': la búsqueda (?s=) confesó la lista bajo «' + v.slug + '»');
+    }
+  }
+  return eps;
 }
 
 registrarFuente({
@@ -784,6 +976,10 @@ registrarFuente({
       const r2 = await traerPagina(BASE_YANDI + '/temporadas/' + slug + '-temporada-1/', 12000);
       eps = r2 && r2.ok ? episodiosYandi(r2.text, slug) : [];
       if (eps.length) log('yandi episodios ' + slug + ': la lista vive en /temporadas/ (la ficha no la trae)');
+    }
+    /* v0.3.12: la cosecha del slug vecino — ficha, vecinos y búsqueda. */
+    if (!eps.length) {
+      eps = await episodiosYandiCosecha(r1, slug);
     }
     if (!eps.length) throw errorDe('unavailable', 'yandi episodios cerrados', 'Yandispoiler sigue bloqueando las lecturas (503). Prueba este título en Kdramas.lat o DoramasLatinoX.');
     return eps;
@@ -1206,7 +1402,16 @@ async function home() {
     if (rtas[i] && rtas[i].length) {
       for (const fila of rtas[i]) filas.push(fila);
     } else {
-      filas.push({ id: 'aviso-' + (fuentes[i] ? fuentes[i].id : 'x'), title: nom + ': sin datos por ahora', ref: '', items: [] });
+      /* v0.3.12: respaldo de memoria — una fuente que no respondió ya no
+       * borra su fila del Inicio si en otra visita logró datos (escuela
+       * stale-while-revalidate de Gallery 1.3.0). */
+      const mem = pantallaMemoriaGet((fuentes[i] && fuentes[i].id) || 'x');
+      if (mem && Array.isArray(mem.filas) && mem.filas.length) {
+        log('el Inicio usó la memoria de ' + fuentes[i].id + ' (' + pantallaEdad(mem.t) + ')');
+        for (const filaV of mem.filas) filas.push(filaV);
+      } else {
+        filas.push({ id: 'aviso-' + (fuentes[i] ? fuentes[i].id : 'x'), title: nom + ': sin datos por ahora', ref: '', items: [] });
+      }
     }
   }
   if (!filas.length) {
@@ -1698,11 +1903,22 @@ async function pantallaCargar(fuente) {
   const fuentes = (elegida !== 'todas' && FUENTES[elegida]) ? [FUENTES[elegida]] : Object.values(FUENTES);
   const rtas = await Promise.all(fuentes.map(async (f) => {
     let filas = null;
-    try {
-      filas = await f.portada(true);
-      for (const fila of filas || []) fila.fuente = f.id;
-    } catch (e) {
-      log('portada falló en ' + f.id + ' (pantalla)', (e && e.message) || String(e));
+    /* v0.3.12: memoria PRIMERO si es reciente (< 30 min) — la pantalla no
+     * tiene permiso del navegador oculto, así que pedir portada fresca
+     * aquí solo produce el spam not_allowed y espera de más. Con memoria
+     * joven se sirve de una; sin ella, la portada corre (sus fetch
+     * directos sí son legales, solo la escalera al navegador se corta). */
+    const mem0 = pantallaMemoriaGet(f.id);
+    if (mem0 && Number.isFinite(mem0.t) && (Date.now() - mem0.t) < 30 * 60 * 1000) {
+      log('la pantalla usó la memoria de ' + f.id + ' (' + pantallaEdad(mem0.t) + ')');
+      filas = mem0.filas.map(function (fila) { const c = Object.assign({}, fila); c.fuente = f.id; return c; });
+    } else {
+      try {
+        filas = await f.portada({ sinNavegador: true });
+        for (const fila of filas || []) fila.fuente = f.id;
+      } catch (e) {
+        log('portada falló en ' + f.id + ' (pantalla)', (e && e.message) || String(e));
+      }
     }
     /* v0.3.2: la memoria pesca EN LOS DOS CASOS — la fuente que TIRA y
      * la fuente que se traga su error y devuelve vacía (la casita
