@@ -272,6 +272,27 @@
 // arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
 // play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
 // las largas; el navegador SÍ trajo la home: 254180 letras).
+// v0.3.33 «EL VEREDICTO HONESTO» (8 dic 2026, log 14:24-14:31, ¡UN GOL
+// GRANDE! It's Okay to Not Be Okay 96462 corrió a 1280x720 HLS, ttff
+// 1.5 s): (1) EL GEMELO SE RETIRA de la cola de vidsrc.me — dos muertes
+// documentadas: pelado = DNS muerto en la red del teléfono («points to a
+// private address», 11:40:54) y puente translate.goog = mudo 25 s x2
+// (14:24:20 y 14:25:51); cada intento se come 25 s del presupuesto de
+// 75 s del resolve → en Beso dinamita 67915 y Love Alarm 89641 el gemelo
+// dejó SIN TURNO al respaldo kdla play («resolve didn't answer in 75000
+// ms»). Sin gemelo, vidsrc-ext (2 intentos) deja que el respaldo alcance
+// turno. (2) EL PELADO DIO 404 (14:29:57) — el path sin query no existe.
+// Nueva variante «SIN af»: se quita solo el parámetro af= (formatos de
+// anuncios) y se conservan vv y mm — si contesta #EXTM3U, viaja él.
+// (3) VEREDICTO HONESTO: si el juez leyó TODOS los candidatos y TODOS
+// confesaron que no son video (VMAP de anuncios, 404, 0 letras), NO viaja
+// nada: error honesto «Los servidores de este episodio solo están
+// ofreciendo anuncios o respuestas vacías» — se ahorra el
+// parsing_manifest_malformed x3 + el retry que rebota. Si hubo fetch sin
+// veredicto, viaja el primero (sin evidencia completa no se castiga).
+// (4) Notas: left_early sigue en cascada (cerrar antes de ~20 s mata el
+// contexto); los players ajenos de dlat (abyssplayer, getducked) siguen
+// mudos; ok.ru solo confiesa stub de anuncios.
 // v0.3.32 «EL PELADO Y EL PUENTE» (8 dic 2026, log 11:36-11:47, ¡UN GOLE!
 // Belleza verdadera 112888 corrió por ghbrisk master.m3u8, outcome=ok
 // 852x480): (1) EL JUEZ DELATÓ LA CAUSA DE DLAT: el m3u8 «real» ?af= NO
@@ -484,7 +505,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.32';
+const VERSION = '0.3.33';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -607,6 +628,7 @@ async function streamDeCaptura(id, cap, desdeMemoria) {
    * se descarta (sin evidencia no se castiga). Si nadie pasa, viaja el
    * primero igual, con el Registro honesto. */
   const juezDlat = [];
+  let juezVeredictos = 0, juezFallos = 0;
   for (const mC of media.slice(0, 3)) {
     if (!mC || !mC.url) continue;
     const hC = mC.headers && Object.keys(mC.headers).length ? Object.assign({}, mC.headers) : { Referer: BASE_DLAT + '/' };
@@ -619,7 +641,7 @@ async function streamDeCaptura(id, cap, desdeMemoria) {
       const esVmap = /<vmap:VMAP|vmap:/i.test(sC.slice(0, 500));
       vueloC = (rC && rC.status) + ', ' + sC.length + ' letras, ' + (esLista ? 'HLS VÁLIDO' : (esVmap ? 'VMAP de anuncios (no es video) → ' : 'NO es HLS → ') + sC.slice(0, 100).replace(/\s+/g, ' '));
       if (!esLista) okC = false;
-    } catch (eC) { vueloC = 'el fetch no pudo (' + ((eC && eC.code) || (eC && eC.message) || eC) + ') — sin veredicto'; }
+    } catch (eC) { vueloC = 'el fetch no pudo (' + ((eC && eC.code) || (eC && eC.message) || eC) + ') — sin veredicto'; juezFallos++; }
     log('dlat stream ' + id + ': el juez probó ' + String(mC.url).replace(/^https?:\/\//, '').slice(0, 90) + ' → ' + vueloC);
     /* v0.3.32 «EL PELADO»: el juez delató la causa (log 11:45) — el m3u8
      * con ?af= NO contesta video: contesta un VMAP de anuncios (XML vmap,
@@ -637,10 +659,40 @@ async function streamDeCaptura(id, cap, desdeMemoria) {
         if (esP) { mC.url = uP; okC = true; }
       } catch (eP) { log('dlat stream ' + id + ': el juez no pudo probar el PELADO (' + ((eP && eP.code) || (eP && eP.message) || eP) + ')'); }
     }
+    /* v0.3.33: el pelado dio 404 (log 14:29:57 — el path sin query NO
+     * existe) — segunda variante: SIN af= pero CON vv y mm (af = formatos
+     * de anuncios; quizá el manifiesto real vive con el resto de la cola). */
+    if (!okC && /dailymotion/i.test(String(mC.url)) && /[?&]af=/.test(String(mC.url))) {
+      const partes = String(mC.url).split('?');
+      const sinAf = partes[1] ? partes[1].split('&').filter(function (p) { return !/^af=/.test(p); }).join('&') : '';
+      const uS = sinAf ? partes[0] + '?' + sinAf : '';
+      if (uS && uS !== String(mC.url)) {
+        try {
+          const rS = await kino.fetch(uS, { timeoutMs: 6000, headers: hC });
+          const tS = rS && typeof rS.text === 'function' ? await rS.text() : String((rS && rS.text) || '');
+          const sS = String(tS);
+          const esS = /^\s*#EXTM3U/.test(sS.slice(0, 200));
+          const esVmapS = /<vmap:VMAP|vmap:/i.test(sS.slice(0, 500));
+          log('dlat stream ' + id + ': el juez probó SIN af ' + uS.replace(/^https?:\/\//, '').slice(0, 90) + ' → ' + (rS && rS.status) + ', ' + sS.length + ' letras, ' + (esS ? 'HLS VÁLIDO' : (esVmapS ? 'VMAP de anuncios' : 'NO es HLS → ' + sS.slice(0, 80).replace(/\s+/g, ' '))));
+          if (esS) { mC.url = uS; okC = true; }
+        } catch (eS) { log('dlat stream ' + id + ': el juez no pudo probar SIN af (' + ((eS && eS.code) || (eS && eS.message) || eS) + ')'); }
+      }
+    }
     if (okC) juezDlat.push({ m: mC, h: hC });
+    else juezVeredictos++;
   }
   const primero = (juezDlat[0] && juezDlat[0].m) || media[0] || {};
   if (!primero.url) throw errorDe('unavailable', 'sin media', 'Ese servidor no está disponible ahora. Reintenta la reproducción.');
+  if (!juezDlat.length && juezVeredictos > 0 && juezFallos === 0) {
+    /* v0.3.33 «EL VEREDICTO HONESTO»: urgencias 1x11/1x1 (log 14:29:57) —
+     * el juez leyó TODOS los candidatos y TODOS confesaron que no son
+     * video (VMAP de anuncios, pelado 404, trampa 0 letras). Viajar igual
+     * solo compra parsing_manifest_malformed x3 + un retry que también
+     * rebota (~20 s de tormenta y una culpa que no es del player). Si
+     * HUBO fetch fallido, no hay evidencia completa: viaja el primero. */
+    log('dlat stream ' + id + ': el juez leyó ' + juezVeredictos + ' candidato(s) y NINGUNO es video (anuncios/vacíos) — veredicto honesto');
+    throw errorDe('unavailable', 'los servidores confesaron solo anuncios', 'Los servidores de este episodio solo están ofreciendo anuncios o respuestas vacías. Prueba otro título o reintenta en un rato.');
+  }
   if (!juezDlat.length) log('dlat stream ' + id + ': ningún candidato pasó el juez — viaja el primero igual');
   const headers = primero && primero.headers ? Object.assign({}, primero.headers) : undefined;
   const et = String(primero.url || '').replace(/^https?:\/\//, '').split('/')[0];
@@ -1428,15 +1480,16 @@ registrarFuente({
             servidores.push({ id: 'vidsrc-xyz', name: 'VidSrc (embed directo)', link: puenteDe('https://vidsrc.xyz/embed/tv?tmdb=' + idT + '&season=1&episode=' + epN) });
             log('kdla scraper: sin enlaces útiles — peldaño VidSrc directo (' + servidores[servidores.length - 1].link.slice(0, 70) + ')');
           } else if (mEpUrl && /vidsrc\.me/.test(mEpUrl[1])) {
-            /* v0.3.32: el gemelo PELADO murió — el teléfono no puede resolver
-             * vidsrc.xyz («points to a private address», log 11:40:54, y el
-             * toast «no se encontró el sitio vidsrc.xyz» en Goblin/Beso
-             * dinamita/Novio a la carta). El gemelo viaja POR EL PUENTE de
-             * Google (vidsrc-xyz.translate.goog, host ya aprobado *.translate.goog):
-             * otro dominio que sí resuelve, y el kino.fetch barato puede
-             * confesar el iframe del player antes de capturar. */
-            servidores.push({ id: 'vidsrc-xyz', name: 'VidSrc (embed gemelo)', link: puenteDe('https://vidsrc.xyz/embed/tv?tmdb=' + idT + '&season=1&episode=' + epN) });
-            log('kdla scraper: vidsrc.me en la cola — gemelo vidsrc.xyz por el puente de Google como último billete');
+            /* v0.3.33: el gemelo SE RETIRA de esta cola — dos muertes
+             * documentadas: pelado = DNS muerto en la red del teléfono
+             * («points to a private address», log 11:40:54) y puente
+             * translate.goog = mudo 25 s x2 (log 14:24:20 y 14:25:51), y
+             * CADA intento se come 25 s del presupuesto de 75 s del
+             * resolve — en Beso dinamita 67915 y Love Alarm 89641 el
+             * gemelo dejó SIN TURNO al respaldo kdla play («resolve
+             * didn't answer in 75000 ms»). vidsrc-ext ya está en la cola
+             * con sus 2 intentos; sin gemelo, el respaldo alcanza turno. */
+            log('kdla scraper: vidsrc.me en la cola — sin gemelo (dos muertes: DNS y puente; el respaldo necesita su turno)');
           }
           /* barato primero: kino.fetch del embed — si su página trae
            * m3u8/mp4 pelados, Stream SIN captura; si delata un iframe de
