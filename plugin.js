@@ -272,6 +272,19 @@
 // arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
 // play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
 // las largas; el navegador SÍ trajo la home: 254180 letras).
+// v0.3.25 «EL PORTERO DE ANUNCIOS» (8 dic 2026, log 01:09-01:13): ¡KINO
+// REPRODUCIÓ VIDEO POR PRIMERA VEZ (outcome=ok, 1080p, 01:10:40)! Pero los
+// 2 «reproducidos» eran ANUNCIOS: la captura de primeload pescó la
+// creatividad del pre-roll (ads-us.cat-bolt.com/creatives/…mp4, 35 s) y el
+// REAL de primecdn (hls) falló 403 por falta de Referer. CURAS: (1)
+// esAnuncio() descarta creatividades (creatives/, ads-us., cat-bolt,
+// doubleclick, /ads/, /banners/) en la captura kdla, streamDeCaptura y
+// resolverAlternoDlat — si SOLO hubo anuncios, siguiente servidor; (2)
+// mediaDeCapturaKdla prefiere el m3u8 sobre mp4 pelado; (3) headers de la
+// captura SIEMPRE y Referer del embed de respaldo (cura del 403); (4)
+// captura kdla 18→25 s (el m3u8 real tarda más que el anuncio); (5) hosts
+// += ghbrisk.com (Streamwish), uqload.vc, *.primecdn.co (Kino pedirá
+// aprobar los nuevos).
 // v0.3.24 «EL MIME Y EL TEXTO» (8 dic 2026, log 00:57-01:00): DOS curas
 // con causa exacta. (1) KDLA SCRAPER 0 SERVIDORES: kino.fetch devuelve el
 // texto como MÉTODO (await r.text()) — String(rS.text) era el fuente de la
@@ -366,7 +379,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.24';
+const VERSION = '0.3.25';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -402,6 +415,29 @@ function log(m, extra) {
   try { kino.log('[DoramasJing] ' + m, extra); } catch (e) { /* el Registro nunca rompe */ }
 }
 
+/* v0.3.25: el portero de anuncios — la captura de primeload pescó la
+ * creatividad publicitaria del pre-roll (ads-us.cat-bolt.com/creatives/…mp4,
+ * log 01:10:40) y Kino la REPRODUJO (¡primer video, pero un anuncio!).
+ * Estos URLs delatan a los ad-servers; un medio que los matchee NO es el
+ * dorama. */
+function esAnuncio(url) {
+  const u = String(url || '');
+  return /\/creatives\//.test(u) || /ads-us\./.test(u) || /cat-bolt\./.test(u)
+    || /doubleclick\./.test(u) || /googlesyndication\./.test(u) || /googletagservices\./.test(u)
+    || /\/ads?\//.test(u) || /adcreative/i.test(u) || /\/banners?\//.test(u);
+}
+
+/* v0.3.25: el juececito del capture kdla — prefiere manifiestos HLS
+ * (primeload sirve el dorama en m3u8 por primecdn; el mp4 pelado suele ser
+ * el anuncio del pre-roll) y descarta anuncios. Devuelve el media elegido
+ * o null si SOLO hubo anuncios. */
+function mediaDeCapturaKdla(ms) {
+  const limpios = (Array.isArray(ms) ? ms : []).filter(function (m) { return m && m.url && !esAnuncio(m.url); });
+  if (!limpios.length) return null;
+  for (let i = 0; i < limpios.length; i++) { if (/m3u8/.test(String(limpios[i].url))) return limpios[i]; }
+  return limpios[0];
+}
+
 /* v0.3.24: el mime del media capturado — si la captura no declara mime y
  * el URL delata manifiesto, NO es video/mp4: declararlo así hizo que el
  * player intentara parsear el m3u8 como MP4 (parsing_manifest_malformed,
@@ -421,8 +457,13 @@ function mimeDe(url, mime) {
  * si la principal falla (contrato:Stream.label ≤ 48, ref ≤ 512;
  * resolve tiene 75 s — 2-3 servidores, NUNCA todos a la vez). */
 function streamDeCaptura(id, cap, desdeMemoria) {
-  const media = (cap && Array.isArray(cap.media)) ? cap.media : [];
+  let media = (cap && Array.isArray(cap.media)) ? cap.media : [];
   const subs = (cap && Array.isArray(cap.subs)) ? cap.subs : [];
+  /* v0.3.25: los anuncios del pre-roll no son el dorama (lección de la
+   * captura de primeload) — se van antes de elegir el principal. */
+  const limpios = media.filter(function (m) { return m && m.url && !esAnuncio(m.url); });
+  if (limpios.length < media.length) log('dlat robo ' + id + ': descartados ' + (media.length - limpios.length) + ' enlace(s) de anuncios');
+  media = limpios;
   const primero = media[0] || {};
   const headers = primero && primero.headers ? Object.assign({}, primero.headers) : undefined;
   const et = String(primero.url || '').replace(/^https?:\/\//, '').split('/')[0];
@@ -1217,16 +1258,22 @@ registrarFuente({
               capturas++;
               try {
                 log('kdla scraper captura ' + s.id + ' (' + s.name + '): ' + s.link.slice(0, 100));
-                const capS = await kino.browser.capture(s.link, { timeoutMs: 18000, autoplay: true });
+                const capS = await kino.browser.capture(s.link, { timeoutMs: 25000, autoplay: true }); /* 0.3.25: 25 s (docs: 1-25000) — el pre-roll delata al mp4 del anuncio y el m3u8 real tarda más */
                 const msS = capS && Array.isArray(capS.media) ? capS.media : [];
-                if (msS.length) {
-                  log('kdla scraper: ' + s.id + ' confesó ' + msS.length + ' enlace(s): ' + String(msS[0].url || '').slice(0, 100));
-                  const stS = { url: msS[0].url, mime: mimeDe(msS[0].url, msS[0].mime), label: 'Kdramas.lat · ' + String(s.name || '').slice(0, 30) };
-                  if (msS[0].headers && Object.keys(msS[0].headers).length) stS.headers = Object.assign({}, msS[0].headers);
+                const mS1 = mediaDeCapturaKdla(msS);
+                if (mS1) {
+                  log('kdla scraper: ' + s.id + ' confesó ' + msS.length + ' enlace(s) (elegido: ' + String(mS1.url || '').slice(0, 100) + ')');
+                  const stS = { url: mS1.url, mime: mimeDe(mS1.url, mS1.mime), label: 'Kdramas.lat · ' + String(s.name || '').slice(0, 30) };
+                  /* v0.3.25: el 403 del manifest de primecdn (log 01:11:39) — sin Referer
+                   * del embed el HLS se niega; headers de la captura SIEMPRE, y de
+                   * respaldo el Referer del embed. */
+                  if (mS1.headers && Object.keys(mS1.headers).length) stS.headers = Object.assign({}, mS1.headers);
+                  else stS.headers = { Referer: s.link };
                   if (capS && Array.isArray(capS.subtitles) && capS.subtitles.length) stS.subtitles = capS.subtitles;
                   return stS;
                 }
-                log('kdla scraper: ' + s.id + ' no pescó nada reproducible');
+                if (msS.length) log('kdla scraper: ' + s.id + ' solo confesó anuncios (' + msS.length + ') — siguiente servidor');
+                else log('kdla scraper: ' + s.id + ' no pescó nada reproducible');
               } catch (eS2) {
                 log('kdla scraper: la captura de ' + s.id + ' no pudo (' + ((eS2 && eS2.code) || (eS2 && eS2.message) || eS2) + ')');
               }
@@ -2030,7 +2077,8 @@ async function resolverAlternoDlat(idEp, idx) {
     throw errorDe('unavailable', 'alternativa no disponible', 'Ese servidor no está disponible ahora. Reintenta la reproducción.');
   }
   const cap = await f.capturaDeEpisodio(idEp, true);
-  const media = (cap && Array.isArray(cap.media)) ? cap.media : [];
+  let media = (cap && Array.isArray(cap.media)) ? cap.media : [];
+  media = media.filter(function (m) { return m && m.url && !esAnuncio(m.url); }); /* 0.3.25: anuncios fuera */
   const elegido = media[idx] || {};
   if (!elegido.url) throw errorDe('unavailable', 'alternativa no disponible', 'Ese servidor ya no sirve. Reintenta la reproducción.');
   const et2 = String(elegido.url).replace(/^https?:\/\//, '').split('/')[0];
