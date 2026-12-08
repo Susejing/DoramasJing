@@ -272,6 +272,21 @@
 // arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
 // play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
 // las largas; el navegador SÍ trajo la home: 254180 letras).
+// v0.3.23 «LA API DEL SCRAPER» (8 dic 2026, log 00:46-00:48 + sandbox):
+// LA LLAVE DE KDLA. El chunk 35tv (29643 letras, por fin probado) CONFESÓ
+// el cobro del player: fetch(`/api/scraper?q=<nombre>&tmdbId=<id>&season=1
+// &ep=<n>&lang=<j>`) → {success, servers:[{id:'vip-N', name, url JWT}]}.
+// VERIFICADO DESDE EL SANDBOX (¡open_url SÍ entró a kdramas.lat!): ep=1
+// con q → 9 servidores (Filemoon/Dood/Vidguard/Primeload/VidSrc), el
+// payload JWT trae link en base64 (DOS pisos) = URL real del embed:
+// voe.sx, bysefujedu.com, do7go.com, primeload.co, m1xdrop.bz. Sin q la
+// API degrada a solo VidSrc; lang=es basta (cada server trae languageKey).
+// CURA: primer peldaño del resolve kdla = ficha (og:title) + scraper +
+// decode JWT + fetch del embed (m3u8 pelado si hay) + MÁXIMO 2 capturas
+// (docs #timeouts: resolve 75 s TOTAL). Hosts nuevos en el manifiesto
+// (Kino pedirá aprobarlos). DLAT: las docs confiesan timeoutMs 1-25000 —
+// mis 28000 eran el «invalid_request» del log 00:46:54 → 25000. La
+// extracción HTML→URL FUNCIONÓ («URL extraída: abyssplayer.com/D4scbtclA»).
 // v0.3.22 «EL HTML DEL PLAYER» (8 dic 2026, log 00:38-00:41): TRES
 // CONFESIONES: (1) dlat: ¡listeamed.net se APROBÓ y su captura abrió
 // («start host listeamed.net allowed») pero «nothing playable» en 18 s;
@@ -341,7 +356,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.22';
+const VERSION = '0.3.23';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -1094,6 +1109,109 @@ registrarFuente({
     }
     let pagina = null;
     let caminoUsado = null;
+    /* v0.3.23 «LA API DEL SCRAPER» — PRIMER PELDAÑO: el chunk 35tv
+     * (29643 letras, sondea 00:47:26) CONFESÓ el cobro del player:
+     *   fetch(`/api/scraper?q=<nombre>&tmdbId=<id>&season=<s>&ep=<n>&lang=<j>`)
+     *   → {success, servers:[{id:'vip-N', name, url:'https://embedshortener.co/e/<JWT>', languageKey}]}
+     * Verificado DESDE EL SANDBOX (open_url entró a kdramas.lat): ep=1
+     * con q devolvió 9 servidores y el payload JWT (base64url) trae
+     * link (base64 OTRA vez) = URL REAL del embed (voe.sx, bysefujedu.com,
+     * do7go.com, primeload.co, m1xdrop.bz). lang=es bastó (cada server
+     * trae su languageKey); sin q la API degrada a solo VidSrc.
+     * Presupuesto: resolve 75 s TOTAL (docs #timeouts) — ficha + scraper
+     * + MÁXIMO 2 capturas de 18 s. */
+    try {
+      const mVer = /drama\/(\d+)\/ver\/?(\d+)/.exec(caminos[0]);
+      if (mVer) {
+        const idT = mVer[1];
+        const epN = parseInt(mVer[2], 10) || 1;
+        /* el nombre del drama vive en el og:title de la FICHA (la página
+         * del capítulo solo dice «Episodio N | Kdramas.lat») */
+        let nombre = '';
+        try {
+          const rF = await traerPagina(BASE_KDLA + '/drama/' + idT + '/', { timeoutMs: 14000 });
+          if (rF && rF.ok && rF.text) {
+            const mT = /property=["']og:title["']\s+content=["']([^"']+)["']/.exec(String(rF.text));
+            if (mT) nombre = limpio(mT[1]).replace(/\s*\|\s*Kdramas\.lat\s*$/i, '').trim();
+          }
+        } catch (eF) { /* la ficha es opcional: sin q la API igual responde */ }
+        let qs = 'tmdbId=' + idT + '&season=1&ep=' + epN + '&lang=es';
+        if (nombre) qs += '&q=' + encodeURIComponent(nombre);
+        const rS = await kino.fetch(BASE_KDLA + '/api/scraper?' + qs, { timeoutMs: 15000 });
+        const tS = rS && rS.text ? String(rS.text) : '';
+        if (tS) {
+          const servidores = [];
+          const reS = /"id":"(vip-[^"]+)"[^}]*?"name":"([^"]*)"[^}]*?"url":"([^"]+)"/g;
+          let mS;
+          while ((mS = reS.exec(tS)) !== null && servidores.length < 12) servidores.push({ id: mS[1], name: mS[2], url: mS[3] });
+          log('kdla scraper ' + idT + ' ep' + epN + (nombre ? ' («' + nombre.slice(0, 40) + '»)' : '') + ': ' + servidores.length + ' servidor(es): ' + servidores.map(function (s) { return s.id + ' ' + s.name; }).join(' | ').slice(0, 250));
+          /* el JWT del URL guarda el link real (base64, dos pisos) */
+          const b64u = function (s) {
+            const t = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+            const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+            let bits = 0, acc = 0, out = '';
+            for (let i = 0; i < t.length; i++) { const v = A.indexOf(t.charAt(i)); if (v < 0) break; acc = (acc << 6) | v; bits += 6; if (bits >= 8) { bits -= 8; out += String.fromCharCode((acc >> bits) & 0xff); } }
+            return out;
+          };
+          for (const s of servidores) {
+            const jwt = String(s.url).split('/e/')[1] || '';
+            const pay = b64u(jwt.split('.')[1] || '');
+            const mlink = /"link":"([^"]+)"/.exec(pay);
+            let link = mlink ? mlink[1] : '';
+            if (/^aHR0/.test(link)) link = b64u(link); /* el link viaja en base64 otra vez */
+            if (/^https?:\/\//.test(link)) s.link = link;
+          }
+          log('kdla scraper enlaces: ' + servidores.map(function (s) { return s.id + ' → ' + (s.link ? s.link.split('/')[2] : '(sin link)').slice(0, 40); }).join(' | ').slice(0, 400));
+          /* barato primero: kino.fetch del embed — si su página trae
+           * m3u8/mp4 pelados, Stream SIN captura; si delata un iframe de
+           * player, ese iframe es el nuevo blanco. */
+          for (const s of servidores) {
+            if (!s.link) continue;
+            try {
+              const rE = await kino.fetch(s.link, { timeoutMs: 12000 });
+              const tE = rE && rE.ok && rE.text ? String(rE.text) : '';
+              if (tE) {
+                const gE = mediosGenericosDeHtml(tE, true);
+                if (gE.media.length) {
+                  log('kdla scraper: ' + s.id + ' (' + s.name + ') confesó media directa en su página: ' + gE.media[0].url.slice(0, 100));
+                  return { url: gE.media[0].url, mime: gE.media[0].mime, label: 'Kdramas.lat · ' + String(s.name || '').slice(0, 30), headers: { Referer: s.link } };
+                }
+                if (gE.iframes.length) s.link = gE.iframes[0];
+              }
+            } catch (eE) { /* siguiente servidor */ }
+          }
+          /* captura: MÁXIMO 2 (resolve 75 s TOTAL). Los hosts de los
+           * embeds ya viven en el manifiesto (voe.sx, do7go.com,
+           * primeload.co, bysefujedu.com, m1xdrop.bz); si Kino dice
+           * host not allowed, el Registro delata cuál falta. */
+          if (kino.browser && typeof kino.browser.capture === 'function') {
+            let capturas = 0;
+            for (const s of servidores) {
+              if (!s.link || capturas >= 2) break;
+              capturas++;
+              try {
+                log('kdla scraper captura ' + s.id + ' (' + s.name + '): ' + s.link.slice(0, 100));
+                const capS = await kino.browser.capture(s.link, { timeoutMs: 18000, autoplay: true });
+                const msS = capS && Array.isArray(capS.media) ? capS.media : [];
+                if (msS.length) {
+                  log('kdla scraper: ' + s.id + ' confesó ' + msS.length + ' enlace(s): ' + String(msS[0].url || '').slice(0, 100));
+                  const stS = { url: msS[0].url, mime: msS[0].mime || 'video/mp4', label: 'Kdramas.lat · ' + String(s.name || '').slice(0, 30) };
+                  if (capS && Array.isArray(capS.subtitles) && capS.subtitles.length) stS.subtitles = capS.subtitles;
+                  return stS;
+                }
+                log('kdla scraper: ' + s.id + ' no pescó nada reproducible');
+              } catch (eS2) {
+                log('kdla scraper: la captura de ' + s.id + ' no pudo (' + ((eS2 && eS2.code) || (eS2 && eS2.message) || eS2) + ')');
+              }
+            }
+          }
+        } else {
+          log('kdla scraper: la API no respondió (' + ((rS && rS.status) || '?') + ') — sigo con la página del capítulo');
+        }
+      }
+    } catch (eSc) {
+      log('kdla scraper falló (' + ((eSc && eSc.message) || eSc) + ') — sigo con la página del capítulo');
+    }
     for (const c of caminos) {
       const r = await traerPagina(BASE_KDLA + '/' + c, { timeoutMs: 14000 });
       if (r && r.ok && r.text) { pagina = r; caminoUsado = c; break; }
@@ -2162,7 +2280,7 @@ async function roboDeCargador(idEp, modoSonda) {
           if (!uAjeno || !/^https?:\/\//.test(uAjeno)) continue;
           dlatPlayerAjeno = uAjeno;
           try {
-            const capA = await kino.browser.capture(uAjeno, { timeoutMs: 28000, autoplay: true });
+            const capA = await kino.browser.capture(uAjeno, { timeoutMs: 25000, autoplay: true }); /* docs: timeoutMs 1-25000 — 28000 era invalid_request (log 00:46:54) */
             const mediaA = capA && Array.isArray(capA.media) ? capA.media : [];
             if (mediaA.length) {
               const memoA = { t: Date.now(), media: mediaA.slice(0, 4), subs: (capA && Array.isArray(capA.subtitles)) ? capA.subtitles : [], via: 'player-ajeno' };
