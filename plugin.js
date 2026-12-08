@@ -272,6 +272,20 @@
 // arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
 // play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
 // las largas; el navegador SÍ trajo la home: 254180 letras).
+// v0.3.30 «EL MANIFIESTO TRAMPA» (8 dic 2026, log 10:00-10:07, ¡DOS GOLES
+// DEL PELDAÑO!): El arte de parecer Sarah 273977 y El juego del calamar
+// 93405 corrieron por vidsrc-ext → moon.goldenkite.top, outcome=ok
+// 1920x1080. (1) DLAT por fin con datos (vuelo 0.3.29): el GEO de
+// Dailymotion confiesa DOS m3u8 — el real (?af=2,7,8,9&vv=…) y un
+// placeholder ?error=1108 que el player NO parsea; y el unshift viejo
+// movía el SEGUNDO m3u8 al frente AUNQUE el primero ya fuera m3u8 →
+// elegía el TRAMPA SIEMPRE (parsing_manifest_malformed x3 en urgencias).
+// CURA: el trampa ([?&]error=) va al fondo; orden real = m3u8 sano →
+// progresivo → trampa (streamDeCaptura y resolverAlternoDlat). (2)
+// vidsrc.me es LOTERÍA: de 6 capturas, 2 confesaron (15-24 s) y 4 dieron
+// timeout — CURA: los servidores vidsrc tienen DOS intentos (25 s + 20 s).
+// (3) hosts += player.abyssplayer.com, *.abyssplayer.com, getducked.xyz
+// (el player ajeno de amor-bajo-la-luz salió blocked por host).
 // v0.3.29 «EL BUG DEL BREAK» (8 dic 2026, log 09:36-09:46, kdla ya GANA:
 // Belleza verdadera y Los chicos son mejores que las flores corrieron HLS
 // real por ghbrisk, outcome=ok 852x480 — y el guardia primecdn funcionó).
@@ -435,7 +449,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.29';
+const VERSION = '0.3.30';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -535,9 +549,17 @@ function streamDeCaptura(id, cap, desdeMemoria) {
   const sinMpd = limpios.filter(function (m) { return !/\.mpd($|\?)/.test(String(m.url)); });
   if (sinMpd.length < limpios.length) log('dlat robo ' + id + ': descartado(s) ' + (limpios.length - sinMpd.length) + ' manifiesto(s) DASH (.mpd) — el player no los parsea');
   limpios = sinMpd;
-  for (let i = 0; i < limpios.length; i++) {
-    if (/m3u8/.test(String(limpios[i].url)) && i > 0) { const pM = limpios[i]; limpios.splice(i, 1); limpios.unshift(pM); break; }
-  }
+  /* v0.3.30 «EL MANIFIESTO TRAMPA»: el GEO de Dailymotion confiesa DOS
+   * m3u8 — el real (?af=…) y un placeholder ?error=1108 que el player NO
+   * parsea (parsing_manifest_malformed x3, log 10:06). Y el unshift viejo
+   * movía el SEGUNDO m3u8 al frente AUNQUE el primero ya fuera m3u8:
+   * elegía el trampa SIEMPRE. Ahora el trampa va al fondo y el orden
+   * real queda: m3u8 sano → progresivo → trampa. */
+  const sanosM = limpios.filter(function (m) { return /m3u8/.test(String(m.url)) && !/[?&]error=/.test(String(m.url)); });
+  const trampaM = limpios.filter(function (m) { return /m3u8/.test(String(m.url)) && /[?&]error=/.test(String(m.url)); });
+  const otrosM = limpios.filter(function (m) { return !/m3u8/.test(String(m.url)); });
+  if (trampaM.length && sanosM.length) log('dlat robo ' + id + ': ' + trampaM.length + ' manifiesto(s) trampa (?error=) al fondo — el real va primero');
+  limpios = sanosM.concat(otrosM, trampaM);
   media = limpios;
   const primero = media[0] || {};
   if (!primero.url) throw errorDe('unavailable', 'sin media', 'Ese servidor no está disponible ahora. Reintenta la reproducción.');
@@ -1366,9 +1388,16 @@ registrarFuente({
                * 09:14 y 09:41) o anuncios; no merece una captura. */
               if (/^https?:\/\/([^\/]*\.)?primeload\.co\//i.test(s.link)) { log('kdla scraper: ' + s.id + ' (primeload) se salta — solo confiesa primecdn muerto o anuncios'); continue; }
               capturas++;
+              /* v0.3.30: vidsrc.me es LOTERÍA — de 6 capturas, 2 confesaron
+               * (15-24 s, ¡2 goles 1080p!) y 4 dieron timeout a 25 s (log
+               * 10:00-10:05). Para servidores vidsrc, DOS intentos. */
+              const intentosS = /^vidsrc/.test(s.id) ? 2 : 1;
+              let hechoS = false;
+              for (let aS = 0; aS < intentosS && !hechoS; aS++) {
               try {
+                if (aS > 0) log('kdla scraper: reintento de ' + s.id + ' (vidsrc.me es lotería: confiesa entre 15 y 24 s o timeout, log 10:00-10:05)');
                 log('kdla scraper captura ' + s.id + ' (' + s.name + '): ' + s.link.slice(0, 100));
-                const capS = await kino.browser.capture(s.link, { timeoutMs: 25000, autoplay: true }); /* 0.3.25: 25 s (docs: 1-25000) — el pre-roll delata al mp4 del anuncio y el m3u8 real tarda más */
+                const capS = await kino.browser.capture(s.link, { timeoutMs: aS ? 20000 : 25000, autoplay: true }); /* 0.3.25: 25 s (docs: 1-25000) — el pre-roll delata al mp4 del anuncio y el m3u8 real tarda más */
                 const msS = capS && Array.isArray(capS.media) ? capS.media : [];
                 const mS1 = mediaDeCapturaKdla(msS);
                 if (mS1) {
@@ -1394,12 +1423,14 @@ registrarFuente({
                     respaldoK = stS;
                     log('kdla scraper: ' + s.id + ' confesó ' + (/primecdn\.co\//.test(String(mS1.url)) ? 'primecdn (amarrado a sesión) — de respaldo' : 'progresivo (no manifiesto) — de respaldo') + ', sigo con el siguiente servidor');
                   }
-                  continue;
+                  hechoS = true; break;
                 }
                 if (msS.length) log('kdla scraper: ' + s.id + ' solo confesó anuncios (' + msS.length + ') — siguiente servidor');
                 else log('kdla scraper: ' + s.id + ' no pescó nada reproducible');
+                hechoS = true;
               } catch (eS2) {
-                log('kdla scraper: la captura de ' + s.id + ' no pudo (' + ((eS2 && eS2.code) || (eS2 && eS2.message) || eS2) + ')');
+                log('kdla scraper: la captura de ' + s.id + (aS ? ' (reintento) no pudo' : ' no pudo') + ' (' + ((eS2 && eS2.code) || (eS2 && eS2.message) || eS2) + ')' + (aS + 1 < intentosS ? ' — hay reintento' : ''));
+              }
               }
             }
             /* v0.3.27: nadie dio manifiesto — el progresivo de respaldo viaja
@@ -2213,6 +2244,11 @@ async function resolverAlternoDlat(idEp, idx) {
   let media = (cap && Array.isArray(cap.media)) ? cap.media : [];
   media = media.filter(function (m) { return m && m.url && !esAnuncio(m.url); }); /* 0.3.25: anuncios fuera */
   media = media.filter(function (m) { return !/\.mpd($|\?)/.test(String(m.url)); }); /* 0.3.27: DASH fuera */
+  /* v0.3.30: el manifiesto trampa (?error=1108) del GEO de Dailymotion —
+   * si hay m3u8 sano, los trampa se van. */
+  const sanosA = media.filter(function (m) { return !/[?&]error=/.test(String(m.url)); });
+  if (sanosA.length && sanosA.length < media.length) log('dlat alterno ' + idEp + ': ' + (media.length - sanosA.length) + ' manifiesto(s) trampa (?error=) fuera');
+  media = sanosA;
   const elegido = media[idx] || media[0] || {};
   if (!elegido.url) throw errorDe('unavailable', 'alternativa no disponible', 'Ese servidor ya no sirve. Reintenta la reproducción.');
   const et2 = String(elegido.url).replace(/^https?:\/\//, '').split('/')[0];
