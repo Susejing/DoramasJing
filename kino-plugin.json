@@ -4,7 +4,7 @@
   "version": "0.3.15",
   "apiVersion": 20,
   "entry": "plugin.js",
-  "description": "Doramas en latino y subtitulado: búsqueda, Inicio, catálogo, fichas, episodios y reproductor en tres fuentes (Kdramas.lat, Yandispoiler y DoramasLatinoX). La 0.3.15 trae el REPRODUCTOR de Kdramas.lat (capítulo, medios directos o iframe por captura) y una sondea nueva del reproductor. El sello de Susejing.",
+  "description": "Doramas en latino y subtitulado: búsqueda, Inicio, catálogo, fichas, episodios y reproductor en tres fuentes (Kdramas.lat, Yandispoiler y DoramasLatinoX). La 0.3.15 trae el REPRODUCTOR de Kdramas.lat y sondea nueva del reproductor. El sello de Susejing.",
   "author": "Susejing",
   "homepage": "https://github.com/Susejing/DoramasJing",
   "visualBrowser": true,
