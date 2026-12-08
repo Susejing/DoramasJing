@@ -272,6 +272,17 @@
 // arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
 // play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
 // las largas; el navegador SÍ trajo la home: 254180 letras).
+// v0.3.19 «LA TAQUILLA VIP» (8 dic 2026, log 21:11-21:14): ¡el waitFor
+// CASÓ! JS pintó los servidores de kdla como <option value="vip-0..8">
+// (Filemoon, Dood, Vidguard, Primeload, VidSrc, Streamwish) — IDs, no
+// URLs: el player cobra el embed a una API al elegir. Cura: el resolve
+// vuelca las menciones del HTML RENDERIZADO (el vuelo) y la sondea del
+// reproductor CAZA LOS CHUNKS de /_next (hasta 4, menciones de api/|vip|
+// embed|filemoon…) para delatar la ruta del cobro. Dlat: el veredicto
+// del ajax trae la respuesta del 1er combo y la sondea del cargador
+// prueba TAMBIÉN el episodio enfermo (las-nueve-piezas-del-puzle-1x8).
+// Yandi: la portada SIEMPRE confiesa (ok/no-ok, tarjetas=N, anclas) —
+// el silencio de la 0.3.18 no se puede repetir.
 // v0.3.17 «LA ESPERA ACTIVA» (7 dic 2026, log 20:47-20:51): el tercer
 // peldaño corrió PERO el navegador sin espera devolvió la misma página
 // pelada del fetch (78k ≈ 78k, media=0) y el select solo trae
@@ -286,7 +297,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.18';
+const VERSION = '0.3.19';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -1112,6 +1123,10 @@ registrarFuente({
             log('kdla play: el navegador renderizó (' + (conEspera ? 'con espera' : 'sin espera') + ') ' + htmlR.length + ' letras, media=' + gR.media.length + ', iframes=' + gR.iframes.length + (opcionesR.length ? ' · servidores: ' + opcionesR.join(' | ').slice(0, 260) : ' · sin <option>') + (gR.iframes.length ? ' → ' + gR.iframes.join(' | ').slice(0, 180) : ''));
             st = await intentar(gR, 'render');
             if (st) break;
+            /* v0.3.19: el waitFor casó y JS pintó options con IDs (vip-0..8)
+             * — el embed lo cobra una API. El vuelo del HTML RENDERIZADO
+             * delata la ruta (api/, embed, servidor, source). */
+            if (conEspera) log('kdla play vuelo: ' + (mencionesDeClaves(htmlR, 'vip|api/|embed|iframe|servidor|source|taquilla', 5, 220).join(' ;; ').slice(0, 600) || 'nada'));
           } else {
             log('kdla play: el navegador no trajo página buena (' + (conEspera ? 'con espera, ' : 'sin espera, ') + htmlR.length + ' letras)');
           }
@@ -1228,7 +1243,7 @@ registrarFuente({
     if (rta1 && rta1.ok) {
       const items = tarjetasDe(rta1.text, BASE_YANDI, PATRON_YANDI, 'yandi');
       if (items.length) return items.slice(0, 25);
-      { const ag = anclasGenericas(rta1.text); guardaDiagYandi(String(rta1.text).length, vocabularioDe(rta1.text), ag); log('yandi buscar: ' + String(rta1.text).length + ' letras, 0 tarjetas, anclas: ' + ag.slice(0, 2).join(' | ').slice(0, 130)); }
+      { const ag = anclasGenericas(rta1.text); guardaDiagYandi(String(rta1.text).length, vocabularioDe(rta1.text), ag); log('yandi buscar: ' + String(rta1.text).length + ' letras, 0 tarjetas de la ficha, anclas: ' + ag.slice(0, 2).join(' | ').slice(0, 110)); }
     }
     /* Respaldo honesto: caminar /series/ y filtrar por título. */
     const rta2 = await traerPagina(BASE_YANDI + '/series/', { timeoutMs: 12000 });
@@ -1244,13 +1259,13 @@ registrarFuente({
       (async () => {
         const r = await traerPagina(BASE_YANDI + '/', 10000);
         const items = r && r.ok ? tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 20) : [];
-        if (r && r.ok && !items.length) { const ag = anclasGenericas(r.text); guardaDiagYandi(String(r.text).length, vocabularioDe(r.text), ag); log('yandi portada: ' + String(r.text).length + ' letras, 0 tarjetas, anclas: ' + ag.slice(0, 2).join(' | ').slice(0, 130)); }
+        if (r && r.text) { const ag = anclasGenericas(r.text); if (!items.length) guardaDiagYandi(String(r.text).length, vocabularioDe(r.text), ag); log('yandi portada: ' + (r.ok ? 'ok' : 'no-ok') + ', ' + String(r.text).length + ' letras, tarjetas=' + items.length + ', anclas: ' + ag.slice(0, 2).join(' | ').slice(0, 110)); }
         return items.length ? { id: 'yandi-inicio', title: 'Destacados · Yandispoiler', ref: 'yandi-inicio', items: items } : null;
       })(),
       (async () => {
         const r = await traerPagina(BASE_YANDI + '/series/', 12000);
         const items = r && r.ok ? tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 20) : [];
-        if (r && r.ok && !items.length) { const ag = anclasGenericas(r.text); guardaDiagYandi(String(r.text).length, vocabularioDe(r.text), ag); log('yandi portada /series/: ' + String(r.text).length + ' letras, 0 tarjetas, anclas: ' + ag.slice(0, 2).join(' | ').slice(0, 130)); }
+        if (r && r.text) { const ag = anclasGenericas(r.text); if (!items.length) guardaDiagYandi(String(r.text).length, vocabularioDe(r.text), ag); log('yandi portada /series/: ' + (r.ok ? 'ok' : 'no-ok') + ', ' + String(r.text).length + ' letras, tarjetas=' + items.length + ', anclas: ' + ag.slice(0, 2).join(' | ').slice(0, 110)); }
         return items.length ? { id: 'yandi-series', title: 'Series · Yandispoiler', ref: 'yandi-series', items: items } : null;
       })()
     ];
@@ -2084,6 +2099,7 @@ async function roboDeCargador(idEp, modoSonda) {
   ];
   if (pidSerie) combos.push({ post: pidSerie, nume: nume, sece: sece });
   const poses = [];
+  let muestra = '';
   for (let ci = 0; ci < combos.length; ci++) {
     const combo = combos[ci];
     const cuerpo = 'action=' + ACT_DLAT + '&post=' + combo.post + '&nume=' + combo.nume + (combo.sece ? '&sece=' + combo.sece : '');
@@ -2119,6 +2135,7 @@ async function roboDeCargador(idEp, modoSonda) {
     if (embedConfesado && /\.(mp4|m3u8)/i.test(embedConfesado) && mH.media.length === 0) {
       mH.media.push({ url: embedConfesado, mime: /\.m3u8/i.test(embedConfesado) ? 'application/x-mpegURL' : 'video/mp4', headers: { Referer: BASE_DLAT + '/' } });
     }
+    if (!muestra && t2) muestra = 'status ' + st + ', ' + t2.length + ' letras: ' + t2.slice(0, 130).replace(/\s+/g, ' ');
     if (modoSonda) log('sonda cargador dlat: ' + cuerpo + ' → status ' + st + ', ' + txt.length + ' letras, media=' + mH.media.length + (embedConfesado ? ', embed: ' + embedConfesado : '') + (mH.iframes.length ? ', iframes: ' + mH.iframes.join(', ') : '') + ' · ' + t2.slice(0, 160).replace(/\s+/g, ' '));
     poses.push(cuerpo);
     if (mH.media.length) {
@@ -2129,7 +2146,7 @@ async function roboDeCargador(idEp, modoSonda) {
     }
   }
   if (modoSonda) log('sonda cargador dlat: ninguna combinación entregó media (' + poses.join(' | ') + ')');
-  else log('dlat mensajero ' + id + ': el ajax (' + poses.length + ' combos) terminó sin media ni embed');
+  else log('dlat mensajero ' + id + ': el ajax (' + poses.length + ' combos) terminó sin media ni embed — 1º: ' + (muestra || 'sin respuesta'));
   return null;
 }
 
@@ -2146,12 +2163,28 @@ async function action(key) {
     /* v0.3.15: la ficha del capítulo REAL («Mi némesis» 1x1) en modo
      * diagnosticador — delata dónde esconde el vídeo la página. */
     try {
-      const r = await traerPagina(BASE_KDLA + '/drama/303143/ver-1', { timeoutMs: 14000 });
+      const r = await traerPagina(BASE_KDLA + '/drama/303143/ver/1', { timeoutMs: 14000 });
       if (r && r.ok && r.text) {
         const html = String(r.text);
         const g = mediosGenericosDeHtml(html);
         log('sonda reproductor kdla: /drama/303143/ver-1 status 200, ' + html.length + ' letras, media=' + g.media.length + (g.media.length ? ' → ' + g.media.map(function (x) { return x.url.slice(0, 90); }).join(' | ').slice(0, 250) : '') + ', iframes=' + g.iframes.length + (g.iframes.length ? ' → ' + g.iframes.join(' | ').slice(0, 300) : ''));
-        log('sonda reproductor kdla: __next_f ' + (/self\.__next_f\.push/.test(html) ? 'PRESENTE' : 'ausente') + ' · menciones: ' + (mencionesDeClaves(html, 'm3u8|\\.mp4|<iframe|player|servidores?|servers?|file\\s*:', 6, 150).join(' ;; ').slice(0, 600) || 'NINGUNA'));
+        log('sonda reproductor kdla: __next_f ' + (/self\.__next_f\.push/.test(html) ? 'PRESENTE' : 'ausente') + ' · menciones: ' + (mencionesDeClaves(html, 'm3u8|\.mp4|<iframe|player|servidores?|servers?|file\s*:', 6, 150).join(' ;; ').slice(0, 600) || 'NINGUNA'));
+        /* v0.3.19: los servidores son IDs (vip-0..8) que JS pinta — el
+         * embed lo cobra una API al elegir. Los chunks de /_next delatan
+         * la ruta: bajar hasta 4 y mentar api/|vip|embed|filemoon… */
+        {
+          const chunks = [];
+          const reCh = /\/_next\/static\/chunks\/[a-z0-9._\/%5B%5D-]+\.js/gi; let mCh;
+          while ((mCh = reCh.exec(html)) !== null && chunks.length < 10) { if (chunks.indexOf(mCh[0]) < 0) chunks.push(mCh[0]); }
+          log('kdla sondea chunks: ' + chunks.length + ' distintos, probando los primeros 4');
+          for (const c of chunks.slice(0, 4)) {
+            try {
+              const rc = await kino.fetch(BASE_KDLA + c, { timeoutMs: 12000 });
+              const tc = rc && rc.ok && rc.text ? await rc.text() : '';
+              if (tc) log('kdla chunk ' + c.split('/').pop() + ' (' + tc.length + ' letras): ' + (mencionesDeClaves(tc, 'api/[a-z]|vip|servidores?|servers?|embed|source|taquilla|filemoon|dood\.|vidguard|primeload|vidsrc|streamwish', 4, 200).join(' ;; ').slice(0, 550) || 'SIN menciones'));
+            } catch (eC) { log('kdla chunk ' + c + ' falló: ' + ((eC && eC.message) || eC)); }
+          }
+        }
         return { message: 'La sondea del reproductor de Kdramas.lat terminó: lo que confesó quedó en el Registro. Mándame el Registro (Ajustes ▸ Registro de DoramasJing) y afino el play.' };
       }
       return { message: 'La sondea del reproductor no pudo abrir la página del capítulo (' + ((r && r.status) || 'sin respuesta') + '). Mándame el Registro igual.' };
@@ -2173,7 +2206,12 @@ async function action(key) {
      * corre la táctica del ajax en modo diagnosticador (sin navegar, sin
      * captura) y TODO confesión queda en el Registro. */
     try {
-      const res = await roboDeCargador('erase-un-amor-rural-1x6', true);
+      /* v0.3.19: dos pacientes — el control (erase, su taquilla SÍ confiesa)
+       * y el enfermo (de-nueve-a-seis vive bajo el slug vecino
+       * las-nueve-piezas-del-puzle y su taquilla calla). */
+      const res1 = await roboDeCargador('erase-un-amor-rural-1x6', true);
+      const res2 = await roboDeCargador('las-nueve-piezas-del-puzle-1x8', true);
+      const res = res1 || res2;
       return { message: res ? 'La sondea del cargador PESCÓ: hay media en el Registro. Mándame el Registro (Ajustes ▸ Registro de DoramasJing) y afino el robo final.' : 'La sondea del cargador terminó sin pesca: TODO lo que confesó (o negó) quedó en el Registro. Mándame el Registro (Ajustes ▸ Registro de DoramasJing) y afino la táctica.' };
     } catch (eS) {
       return { message: 'La sondea del cargador falló: ' + ((eS && eS.message) || eS) + '. Mándame el Registro igual.' };
