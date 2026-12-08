@@ -272,6 +272,20 @@
 // arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
 // play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
 // las largas; el navegador SÍ trajo la home: 254180 letras).
+// v0.3.21 «EL HOST DEL PLAYER» (8 dic 2026, log 21:50-00:28): el JUICIO
+// del caso dlat. La captura del player ajeno falló con DOS delatos:
+// (1) «invalid_request: the address must be http or https» — el 1er
+// embed confesado es protocol-relative («//host/…»); (2) «blocked: host
+// not allowed: listeamed.net» — el player ajeno de dlat vive en
+// listeamed.net y NO estaba en los hosts del manifiesto. Cura: hosts
+// + listeamed.net (Kino pedirá aprobar el host) y normalizar https:
+// antes de capturar. (2) kdla: los chunks probados eran framework; el
+// bucle ahora loguea TODOS (pista o «SIN pista», y el fetch vacío con
+// status) para ver si el async del head (35tv…) se probó de verdad.
+// (3) yandi: search y ficha VIVEN por navegador (¡101k-180k letras!)
+// pero los episodios cosechan 0 — la ficha no tiene anclas de
+// episodios; el error «sin cosecha» ahora vuelca menciones de
+// episod|temporada|capitulo|/ver/|1x1 para delatar el patrón real.
 // v0.3.20 «EL PLAYER AJENO» (8 dic 2026, log 21:23-21:26): TRES
 // CONFESIONES: (1) dlat: la taquilla de De nueve a seis SÍ CONFIESA
 // embed (dooplayer/34013/tv/1 y tv/2 «embed confesado» SIN negación de
@@ -313,7 +327,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.20';
+const VERSION = '0.3.21';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -1336,7 +1350,11 @@ registrarFuente({
     }
     if (!eps.length) {
       { const ag = r1 && r1.text ? anclasGenericas(r1.text) : []; if (ag.length) guardaDiagYandi(r1 && r1.text ? String(r1.text).length : 0, vocabularioDe(r1.text || ''), ag); }
-      log('yandi episodios ' + slug + ': sin cosecha (ficha ' + (r1 && r1.text ? String(r1.text).length : 0) + ' letras) — anclas de la ficha: ' + (r1 && r1.text ? anclasGenericas(r1.text).join(' | ').slice(0, 600) : 'sin ficha'));
+      /* v0.3.21: la ficha se trae por navegador (180k letras, log 23:31)
+       * pero no tiene anclas /episodios/ — volcar menciones del HTML para
+       * delatar el patrón real de URL de episodios. */
+      const menY = r1 && r1.text ? mencionesDeClaves(String(r1.text), 'episod|temporada|capitulo|/ver/|1x1', 5, 200).join(' ;; ').slice(0, 600) : 'sin ficha';
+      log('yandi episodios ' + slug + ': sin cosecha (ficha ' + (r1 && r1.text ? String(r1.text).length : 0) + ' letras) — menciones de la ficha: ' + menY);
       throw errorDe('unavailable', 'yandi episodios cerrados', 'Yandispoiler abrió la ficha pero no publicó anclas de episodios (cambió su estructura). Corre la sondea de Yandispoiler (ahora vuelca las menciones de «Episodio») y prueba este título en DoramasLatinoX.');
     }
     return eps;
@@ -2110,9 +2128,14 @@ async function roboDeCargador(idEp, modoSonda) {
       if (!taquilla.length && tyEmbed.indexOf('dailymotion') < 0) {
         if (modoSonda) log('sonda taquilla dlat: player ajeno (' + String(tyEmbed).split('/')[2] + ') — la captura solo corre en play');
         else if (kino.browser && typeof kino.browser.capture === 'function') {
-          dlatPlayerAjeno = String(tyEmbed);
+          /* v0.3.21: el embed confesado suele venir protocol-relative
+           * («//listeamed.net/e/…», log 00:27) y la captura exige http(s) —
+           * anteponer https: antes de pescar. */
+          let uAjeno = String(tyEmbed);
+          if (uAjeno.indexOf('//') === 0) uAjeno = 'https:' + uAjeno;
+          dlatPlayerAjeno = uAjeno;
           try {
-            const capA = await kino.browser.capture(String(tyEmbed), { timeoutMs: 18000, autoplay: true });
+            const capA = await kino.browser.capture(uAjeno, { timeoutMs: 18000, autoplay: true });
             const mediaA = capA && Array.isArray(capA.media) ? capA.media : [];
             if (mediaA.length) {
               const memoA = { t: Date.now(), media: mediaA.slice(0, 4), subs: (capA && Array.isArray(capA.subtitles)) ? capA.subtitles : [], via: 'player-ajeno' };
@@ -2230,9 +2253,12 @@ async function action(key) {
             try {
               const rc = await kino.fetch(BASE_KDLA + c, { timeoutMs: 12000 });
               const tc = rc && rc.ok && rc.text ? await rc.text() : '';
-              if (!tc) continue;
+              if (!tc) { log('kdla chunk ' + c.split('/').pop() + ': SIN letras (status ' + ((rc && rc.status) || '?') + ')'); continue; }
               const men = mencionesDeClaves(tc, 'api/[a-z]|vip-|servers|embed|filemoon|dood\.|streamwish|vidguard|primeload|vidsrc|hls|m3u8|taquilla', 4, 200).join(' ;; ').slice(0, 550);
+              /* v0.3.21: loguear SIEMPRE cada chunk probado (pista o «SIN
+               * pista») — el async del head (35tv…) era invisible. */
               if (men) { conPista++; log('kdla chunk ' + c.split('/').pop() + ' (' + tc.length + ' letras): ' + men); }
+              else { log('kdla chunk ' + c.split('/').pop() + ' (' + tc.length + ' letras): SIN pista'); }
             } catch (eC) { log('kdla chunk ' + c + ' falló: ' + ((eC && eC.message) || eC)); }
           }
           log('kdla chunks revisados: ' + Math.min(8, cola.length) + ', con pista: ' + conPista);
