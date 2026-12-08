@@ -254,7 +254,16 @@
 // probar el play de nuevo en esta versión y mandar el Registro.
 // (5) YANDI: el diagnóstico de anclas ahora TAMBIÉN vive en memoria y la
 // pantalla lo muestra (la línea larga del Registro se perdió una vez).
-const VERSION = '0.3.15';
+// v0.3.16 «EL NAVEGADOR RENDERIZA» (7 dic 2026, log 20:33-20:36): el fetch
+// de /drama/ID/ver/N trae el esqueleto (media=0, iframes=0) porque el
+// player se arma con JS: los servidores viven en un <select> SSR («Servidores
+// disponibles»). Cura: (1) mediosGenericosDeHtml modo `profundo` (URLs
+// armadas por JS, descarta ads/imágenes); (2) el resolver kdla vuelca los
+// <option> del select al Registro y añade un TERCER PELDAÑO: abre la página
+// con el navegador oculto (en resolve SÍ corre), cosecha el HTML
+// RENDERIZADO y lo pasa por el mismo juez (media directa → Stream;
+// iframes → captura con autoplay).
+const VERSION = '0.3.16';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -498,12 +507,21 @@ function anclasGenericas(html, tope) {
 }
 
 /* v0.3.15: cosecha genérica de medios de una página — mp4/m3u8 directos
- * e iframes de player (sin anuncios conocidos). Base del play de kdla. */
-function mediosGenericosDeHtml(html) {
+ * e iframes de player (sin anuncios conocidos). Base del play de kdla.
+ * v0.3.16: modo `profundo` para HTML renderizado/flight — URLs armadas
+ * por JS (url/src/link: "..."). */
+function mediosGenericosDeHtml(html, profundo) {
   const t = String(html || '');
   const media = [];
   const vistos = {};
   const iframes = [];
+  const descarta = /googlesyndication|doubleclick|adservice|\/ads?\.|facebook|twitter|x\.com|instagram|tiktok|youtube\.com\/embed|\.(?:jpe?g|png|webp|avif|svg|ico|css)\b|image\.tmdb\.org/i;
+  const empujaI = function (u) {
+    if (!u || !/^https?:/i.test(u) || vistos[u]) return;
+    if (descarta.test(u)) return;
+    vistos[u] = 1;
+    iframes.push(u);
+  };
   let m;
   const reV = /https?:\/\/[^"'\s\\<>]+\.m3u8[^"'\s\\<>]*/gi;
   while ((m = reV.exec(t)) !== null && media.length < 6) {
@@ -514,11 +532,10 @@ function mediosGenericosDeHtml(html) {
     if (!vistos[m[0]]) { vistos[m[0]] = 1; media.push({ url: m[0], mime: 'video/mp4' }); }
   }
   const reI = /<iframe\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi;
-  while ((m = reI.exec(t)) !== null && iframes.length < 8) {
-    const u = m[1];
-    if (!/^https?:/i.test(u)) continue;
-    if (/googlesyndication|doubleclick|adservice|\/ads?\.|facebook|twitter|x\.com|instagram|tiktok|youtube\.com\/embed/i.test(u)) continue;
-    iframes.push(u);
+  while ((m = reI.exec(t)) !== null && iframes.length < 8) empujaI(m[1]);
+  if (profundo) {
+    const reJ = /(?:url|src|link|server|stream)\s*[=:]\s*["'](https?:\/\/[^"']{8,300})["']/gi;
+    while ((m = reJ.exec(t)) !== null && iframes.length < 8) empujaI(m[1]);
   }
   return { media: media, iframes: iframes };
 }
@@ -1007,34 +1024,61 @@ registrarFuente({
       throw errorDe('unavailable', 'kdla play sin página', 'Kdramas.lat no abrió la página del capítulo. Revisa tu conexión y reintenta; si sigue, corre la sondea de Kdramas.lat.');
     }
     const html = String(pagina.text);
-    const g = mediosGenericosDeHtml(html);
-    log('kdla play ' + caminoUsado + ': página ' + html.length + ' letras, media=' + g.media.length + ', iframes=' + g.iframes.length + (g.iframes.length ? ' → ' + g.iframes.join(' | ').slice(0, 200) : ''));
-    if (!g.media.length) {
-      const menc = mencionesDeClaves(html, 'm3u8|\\.mp4|<iframe|player|servidores?|servers?|file\\s*:', 6, 160);
-      if (menc.length) log('kdla play menciones: ' + menc.join(' ;; ').slice(0, 600));
+    /* v0.3.16: los servidores viven en un <select> SSR («Servidores
+     * disponibles») y el player se arma con JS — volcar los <option>. */
+    const opciones = [];
+    { const reO = /<option\b[^>]*value\s*=\s*["']([^"']*)["'][^>]*>([\s\S]{0,80}?)<\/option>/gi; let mO; while ((mO = reO.exec(html)) !== null && opciones.length < 10) opciones.push((mO[1] || '?') + ' · ' + limpio(mO[2])); }
+    const g = mediosGenericosDeHtml(html, true);
+    log('kdla play ' + caminoUsado + ': página ' + html.length + ' letras, media=' + g.media.length + ', iframes=' + g.iframes.length + (opciones.length ? ' · servidores: ' + opciones.join(' | ').slice(0, 280) : ' · sin <select>'));
+    if (!g.media.length && !g.iframes.length) {
+      log('kdla play menciones: ' + mencionesDeClaves(html, 'servidores disponibles|m3u8|\\.mp4|<iframe|<select|<option', 5, 220).join(' ;; ').slice(0, 600));
     }
-    if (g.media.length) {
-      log('kdla play: media directa confesada (' + g.media[0].url.slice(0, 100) + ')');
-      return { url: g.media[0].url, mime: g.media[0].mime, label: 'Kdramas.lat', headers: { Referer: BASE_KDLA + '/' } };
-    }
-    if (g.iframes.length && kino.browser && typeof kino.browser.capture === 'function') {
-      for (const uI of g.iframes.slice(0, 2)) {
-        try {
-          const cap = await kino.browser.capture(uI, { timeoutMs: 20000, autoplay: true });
-          const ms = cap && Array.isArray(cap.media) ? cap.media : [];
-          if (ms.length) {
-            log('kdla play: la captura del iframe pescó ' + ms.length + ' enlace(s) (' + String(ms[0].url || '').slice(0, 100) + ')');
-            const st = { url: ms[0].url, mime: ms[0].mime || 'video/mp4', label: 'Kdramas.lat' };
-            if (cap && Array.isArray(cap.subtitles) && cap.subtitles.length) st.subtitles = cap.subtitles;
-            return st;
+    /* v0.3.16: un solo juez para dos cosechas (fetch y navegador) */
+    const intentar = async function (gF, via) {
+      if (gF.media.length) {
+        log('kdla play: media directa confesada (' + via + ': ' + gF.media[0].url.slice(0, 100) + ')');
+        return { url: gF.media[0].url, mime: gF.media[0].mime, label: 'Kdramas.lat', headers: { Referer: BASE_KDLA + '/' } };
+      }
+      if (gF.iframes.length && kino.browser && typeof kino.browser.capture === 'function') {
+        for (const uI of gF.iframes.slice(0, 2)) {
+          try {
+            const cap = await kino.browser.capture(uI, { timeoutMs: 20000, autoplay: true });
+            const ms = cap && Array.isArray(cap.media) ? cap.media : [];
+            if (ms.length) {
+              log('kdla play: la captura del iframe pescó ' + ms.length + ' enlace(s) (' + String(ms[0].url || '').slice(0, 100) + ')');
+              const st = { url: ms[0].url, mime: ms[0].mime || 'video/mp4', label: 'Kdramas.lat' };
+              if (cap && Array.isArray(cap.subtitles) && cap.subtitles.length) st.subtitles = cap.subtitles;
+              return st;
+            }
+            log('kdla play: la captura del iframe no pescó (' + via + '): ' + uI.slice(0, 120));
+          } catch (eC) {
+            log('kdla play: la captura no pudo: ' + ((eC && eC.code) || (eC && eC.message) || eC));
           }
-          log('kdla play: la captura del iframe no pescó: ' + uI.slice(0, 120));
-        } catch (eC) {
-          log('kdla play: la captura no pudo: ' + ((eC && eC.code) || (eC && eC.message) || eC));
         }
       }
+      return null;
+    };
+    let st = await intentar(g, 'html');
+    /* v0.3.16: tercer peldaño — el HTML RENDERIZADO por el navegador
+     * oculto (en resolve el navegador SÍ corre; el player se arma con
+     * JS, el fetch trae el esqueleto sin él). */
+    if (!st && kino.browser && typeof kino.browser.page === 'function') {
+      try {
+        const pR = await conNavegadorOculto(() => kino.browser.page(BASE_KDLA + '/' + caminoUsado, { timeoutMs: 12000 }));
+        const htmlR = pR && pR.html ? String(pR.html) : '';
+        if (htmlR.length > 500) {
+          const gR = mediosGenericosDeHtml(htmlR, true);
+          log('kdla play: el navegador renderizó ' + htmlR.length + ' letras, media=' + gR.media.length + ', iframes=' + gR.iframes.length + (gR.iframes.length ? ' → ' + gR.iframes.join(' | ').slice(0, 250) : ''));
+          st = await intentar(gR, 'render');
+        } else {
+          log('kdla play: el navegador no trajo página buena (' + htmlR.length + ' letras)');
+        }
+      } catch (eN) {
+        log('kdla play: el navegador no pudo: ' + ((eN && eN.code) || (eN && eN.message) || eN));
+      }
     }
-    throw errorDe('unavailable', 'kdla play sin patrón aún', 'La página del capítulo abrió pero el vídeo no confesó todavía. Corre «Sondear el reproductor de Kdramas.lat» (Ajustes ▸ DoramasJing) y mándame el Registro.');
+    if (st) return st;
+    throw errorDe('unavailable', 'kdla play sin patrón aún', 'La página del capítulo abrió (fetch y navegador) pero el vídeo no confesó todavía. Corre «Sondear el reproductor de Kdramas.lat» (Ajustes ▸ DoramasJing) y mándame el Registro.');
   }
 });
 
