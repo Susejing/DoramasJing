@@ -272,6 +272,21 @@
 // arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
 // play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
 // las largas; el navegador SÍ trajo la home: 254180 letras).
+// v0.3.27 «EL JUEZ DEL MANIFIESTO» (8 dic 2026, log 01:37-01:41): los tres
+// rebotes del player con URL con nombre. (1) kdla «¿Cómo se traduce este
+// amor?»: primeload confesó 4 enlaces y se eligió un googlevideo
+// /videoplayback progresivo → parsing_container_unsupported al instante.
+// CURA: solo un manifiesto HLS se devuelve al instante; un progresivo queda
+// de RESPALDO y se sigue con el siguiente servidor (si nadie da m3u8, viaja
+// el respaldo). (2) kdla «Hacemos lo que podemos»: el m3u8 REAL de
+// primecdn volvió a dar 403 CON nuestro Referer — el stream vive amarrado a
+// la sesión del navegador (token/cookie), no al Referer: camino muerto, la
+// cura es llegar a OTRO servidor. (3) dlat urgencias: parsing_manifest_
+// malformed DOS veces — Dailymotion sirve DASH (.mpd) y HLS; si la captura
+// pone el .mpd primero, Kino no lo parsea. CURA: el .mpd se descarta
+// SIEMPRE (streamDeCaptura, resolverAlternoDlat, mediaDeCapturaKdla), el
+// m3u8 va primero, y si la captura no trajo headers el Stream lleva
+// Referer del dominio embedder (BASE_DLAT).
 // v0.3.26 «EL PELDAÑO VIDSRC» (8 dic 2026, log 01:25-01:28): la mayoría del
 // catálogo kdla (títulos viejos o sin base multilingual) devuelve SOLO
 // «VidSrc Global (sin link)» — verificado desde el sandbox en todas las
@@ -390,7 +405,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.26';
+const VERSION = '0.3.27';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -446,7 +461,12 @@ function mediaDeCapturaKdla(ms) {
   const limpios = (Array.isArray(ms) ? ms : []).filter(function (m) { return m && m.url && !esAnuncio(m.url); });
   if (!limpios.length) return null;
   for (let i = 0; i < limpios.length; i++) { if (/m3u8/.test(String(limpios[i].url))) return limpios[i]; }
-  return limpios[0];
+  /* v0.3.27: el DASH (.mpd) el player de Kino NO lo parsea
+   * (parsing_manifest_malformed) — se salta; y el progresivo queda para el
+   * respaldo del bucle (googlevideo/videoplayback también rebotó,
+   * log 01:37:22). */
+  for (let i = 0; i < limpios.length; i++) { if (!/\.mpd($|\?)/.test(String(limpios[i].url))) return limpios[i]; }
+  return null;
 }
 
 /* v0.3.24: el mime del media capturado — si la captura no declara mime y
@@ -472,10 +492,21 @@ function streamDeCaptura(id, cap, desdeMemoria) {
   const subs = (cap && Array.isArray(cap.subs)) ? cap.subs : [];
   /* v0.3.25: los anuncios del pre-roll no son el dorama (lección de la
    * captura de primeload) — se van antes de elegir el principal. */
-  const limpios = media.filter(function (m) { return m && m.url && !esAnuncio(m.url); });
+  let limpios = media.filter(function (m) { return m && m.url && !esAnuncio(m.url); });
   if (limpios.length < media.length) log('dlat robo ' + id + ': descartados ' + (media.length - limpios.length) + ' enlace(s) de anuncios');
+  /* v0.3.27: el DASH (.mpd) el player de Kino NO lo parsea
+   * (parsing_manifest_malformed dos veces en urgencias, log 01:39-01:40 —
+   * Dailymotion sirve DASH y HLS) — el .mpd se va; y el m3u8 (si hay) va
+   * PRIMERO. */
+  const sinMpd = limpios.filter(function (m) { return !/\.mpd($|\?)/.test(String(m.url)); });
+  if (sinMpd.length < limpios.length) log('dlat robo ' + id + ': descartado(s) ' + (limpios.length - sinMpd.length) + ' manifiesto(s) DASH (.mpd) — el player no los parsea');
+  limpios = sinMpd;
+  for (let i = 0; i < limpios.length; i++) {
+    if (/m3u8/.test(String(limpios[i].url)) && i > 0) { const pM = limpios[i]; limpios.splice(i, 1); limpios.unshift(pM); break; }
+  }
   media = limpios;
   const primero = media[0] || {};
+  if (!primero.url) throw errorDe('unavailable', 'sin media', 'Ese servidor no está disponible ahora. Reintenta la reproducción.');
   const headers = primero && primero.headers ? Object.assign({}, primero.headers) : undefined;
   const et = String(primero.url || '').replace(/^https?:\/\//, '').split('/')[0];
   const st = {
@@ -484,6 +515,9 @@ function streamDeCaptura(id, cap, desdeMemoria) {
     label: ('DoramasLatinoX · ' + (et || 'servidor')).slice(0, 48)
   };
   if (headers && Object.keys(headers).length) st.headers = headers;
+  /* v0.3.27: si la captura no trajo headers, Referer del dominio embedder —
+   * el candado de Dailymotion mira el dominio que embede al player. */
+  else st.headers = { Referer: BASE_DLAT + '/' };
   if (subs.length) st.subtitles = subs;
   /* copias perezosas: ref 'dlat2:<id>:<index>' — captura SEPARADA cuando
    * Kino la pida (su propio presupuesto). */
@@ -1280,6 +1314,7 @@ registrarFuente({
            * host not allowed, el Registro delata cuál falta. */
           if (kino.browser && typeof kino.browser.capture === 'function') {
             let capturas = 0;
+            let respaldoK = null; /* v0.3.27: progresivo guardado por si ningún servidor da manifiesto */
             for (const s of servidores) {
               if (!s.link || capturas >= 2) break;
               capturas++;
@@ -1297,13 +1332,29 @@ registrarFuente({
                   if (mS1.headers && Object.keys(mS1.headers).length) stS.headers = Object.assign({}, mS1.headers);
                   else stS.headers = { Referer: s.link };
                   if (capS && Array.isArray(capS.subtitles) && capS.subtitles.length) stS.subtitles = capS.subtitles;
-                  return stS;
+                  /* v0.3.27: el progresivo (googlevideo/videoplayback, mp4 de
+                   * pre-roll grande) rebotó en el player
+                   * (parsing_container_unsupported, log 01:37:22) — solo el
+                   * manifiesto HLS se devuelve AL INSTANTE; un progresivo se
+                   * guarda de respaldo y se sigue con el siguiente servidor. */
+                  if (/m3u8/.test(String(mS1.url))) return stS;
+                  if (!respaldoK) {
+                    respaldoK = stS;
+                    log('kdla scraper: ' + s.id + ' confesó progresivo (no manifiesto) — de respaldo, sigo con el siguiente servidor');
+                  }
+                  continue;
                 }
                 if (msS.length) log('kdla scraper: ' + s.id + ' solo confesó anuncios (' + msS.length + ') — siguiente servidor');
                 else log('kdla scraper: ' + s.id + ' no pescó nada reproducible');
               } catch (eS2) {
                 log('kdla scraper: la captura de ' + s.id + ' no pudo (' + ((eS2 && eS2.code) || (eS2 && eS2.message) || eS2) + ')');
               }
+            }
+            /* v0.3.27: nadie dio manifiesto — el progresivo de respaldo viaja
+             * (puede funcionar en algunos servidores) antes de tirar la toalla. */
+            if (respaldoK) {
+              log('kdla scraper: ningún servidor confesó manifiesto — viaja el progresivo de respaldo');
+              return respaldoK;
             }
           }
         } else {
@@ -2106,11 +2157,13 @@ async function resolverAlternoDlat(idEp, idx) {
   const cap = await f.capturaDeEpisodio(idEp, true);
   let media = (cap && Array.isArray(cap.media)) ? cap.media : [];
   media = media.filter(function (m) { return m && m.url && !esAnuncio(m.url); }); /* 0.3.25: anuncios fuera */
-  const elegido = media[idx] || {};
+  media = media.filter(function (m) { return !/\.mpd($|\?)/.test(String(m.url)); }); /* 0.3.27: DASH fuera */
+  const elegido = media[idx] || media[0] || {};
   if (!elegido.url) throw errorDe('unavailable', 'alternativa no disponible', 'Ese servidor ya no sirve. Reintenta la reproducción.');
   const et2 = String(elegido.url).replace(/^https?:\/\//, '').split('/')[0];
   const st = { url: elegido.url, mime: mimeDe(elegido.url, elegido.mime), label: ('Servidor ' + (idx + 1) + ' · ' + (et2 || 'extra')).slice(0, 48) };
   if (elegido.headers && Object.keys(elegido.headers).length) st.headers = Object.assign({}, elegido.headers);
+  else st.headers = { Referer: BASE_DLAT + '/' }; /* 0.3.27: Referer del embedder de respaldo */
   if (cap && Array.isArray(cap.subs) && cap.subs.length) st.subtitles = cap.subs;
   log('dlat stream alterno ' + idEp + '#' + idx + ': ' + et2);
   return st;
