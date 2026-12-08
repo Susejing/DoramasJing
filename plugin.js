@@ -272,6 +272,16 @@
 // arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
 // play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
 // las largas; el navegador SÍ trajo la home: 254180 letras).
+// v0.3.24 «EL MIME Y EL TEXTO» (8 dic 2026, log 00:57-01:00): DOS curas
+// con causa exacta. (1) KDLA SCRAPER 0 SERVIDORES: kino.fetch devuelve el
+// texto como MÉTODO (await r.text()) — String(rS.text) era el fuente de la
+// función, no el JSON; ahora método/propiedad + log del crudo si 0. (2)
+// DLAT parsing_manifest_malformed (¡el player ABRIÓ el stream de
+// Dailymotion, log 00:59:05!): los media capturados viajaban con mime
+// video/mp4 por defecto; un m3u8 declarado mp4 el player lo parsea como
+// MP4 → malformed. mimeDe() sniffa m3u8/mpd del URL en TODOS los Streams
+// desde captura (dlat principal/alterno + captura del scraper kdla, que
+// ahora también hereda los headers del media).
 // v0.3.23 «LA API DEL SCRAPER» (8 dic 2026, log 00:46-00:48 + sandbox):
 // LA LLAVE DE KDLA. El chunk 35tv (29643 letras, por fin probado) CONFESÓ
 // el cobro del player: fetch(`/api/scraper?q=<nombre>&tmdbId=<id>&season=1
@@ -356,7 +366,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.23';
+const VERSION = '0.3.24';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -392,6 +402,18 @@ function log(m, extra) {
   try { kino.log('[DoramasJing] ' + m, extra); } catch (e) { /* el Registro nunca rompe */ }
 }
 
+/* v0.3.24: el mime del media capturado — si la captura no declara mime y
+ * el URL delata manifiesto, NO es video/mp4: declararlo así hizo que el
+ * player intentara parsear el m3u8 como MP4 (parsing_manifest_malformed,
+ * log 00:59:06, urgencias-existenciales). */
+function mimeDe(url, mime) {
+  if (mime) return mime;
+  const u = String(url || '');
+  if (/m3u8/.test(u)) return 'application/vnd.apple.mpegurl';
+  if (/\.mpd($|\?)/.test(u) || /dash/.test(u)) return 'application/dash+xml';
+  return 'video/mp4';
+}
+
 /* v0.3.5: la fábrica del Stream desde una captura exitosa. El PRIMER
  * servidor viaja como Stream directo (url CON sus headers: Referer/UA que
  * el navegador mandó — el video los exige); los demás (hasta 3) viajan
@@ -406,7 +428,7 @@ function streamDeCaptura(id, cap, desdeMemoria) {
   const et = String(primero.url || '').replace(/^https?:\/\//, '').split('/')[0];
   const st = {
     url: primero.url,
-    mime: primero.mime || 'video/mp4',
+    mime: mimeDe(primero.url, primero.mime),
     label: ('DoramasLatinoX · ' + (et || 'servidor')).slice(0, 48)
   };
   if (headers && Object.keys(headers).length) st.headers = headers;
@@ -1138,13 +1160,17 @@ registrarFuente({
         let qs = 'tmdbId=' + idT + '&season=1&ep=' + epN + '&lang=es';
         if (nombre) qs += '&q=' + encodeURIComponent(nombre);
         const rS = await kino.fetch(BASE_KDLA + '/api/scraper?' + qs, { timeoutMs: 15000 });
-        const tS = rS && rS.text ? String(rS.text) : '';
+        /* v0.3.24: kino.fetch devuelve el texto como MÉTODO (await rc.text(),
+         * así lo usa el código de los chunks) — String(rS.text) era el FUENTE
+         * de la función y la regex encontraba 0 servidores (log 00:59:35). */
+        const tS = rS && rS.ok ? (typeof rS.text === 'function' ? await rS.text() : String(rS.text || '')) : '';
         if (tS) {
           const servidores = [];
           const reS = /"id":"(vip-[^"]+)"[^}]*?"name":"([^"]*)"[^}]*?"url":"([^"]+)"/g;
           let mS;
           while ((mS = reS.exec(tS)) !== null && servidores.length < 12) servidores.push({ id: mS[1], name: mS[2], url: mS[3] });
           log('kdla scraper ' + idT + ' ep' + epN + (nombre ? ' («' + nombre.slice(0, 40) + '»)' : '') + ': ' + servidores.length + ' servidor(es): ' + servidores.map(function (s) { return s.id + ' ' + s.name; }).join(' | ').slice(0, 250));
+          if (!servidores.length) log('kdla scraper crudo (' + ((rS && rS.status) || '?') + '): ' + String(tS).slice(0, 200));
           /* el JWT del URL guarda el link real (base64, dos pisos) */
           const b64u = function (s) {
             const t = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
@@ -1195,7 +1221,8 @@ registrarFuente({
                 const msS = capS && Array.isArray(capS.media) ? capS.media : [];
                 if (msS.length) {
                   log('kdla scraper: ' + s.id + ' confesó ' + msS.length + ' enlace(s): ' + String(msS[0].url || '').slice(0, 100));
-                  const stS = { url: msS[0].url, mime: msS[0].mime || 'video/mp4', label: 'Kdramas.lat · ' + String(s.name || '').slice(0, 30) };
+                  const stS = { url: msS[0].url, mime: mimeDe(msS[0].url, msS[0].mime), label: 'Kdramas.lat · ' + String(s.name || '').slice(0, 30) };
+                  if (msS[0].headers && Object.keys(msS[0].headers).length) stS.headers = Object.assign({}, msS[0].headers);
                   if (capS && Array.isArray(capS.subtitles) && capS.subtitles.length) stS.subtitles = capS.subtitles;
                   return stS;
                 }
@@ -2007,7 +2034,7 @@ async function resolverAlternoDlat(idEp, idx) {
   const elegido = media[idx] || {};
   if (!elegido.url) throw errorDe('unavailable', 'alternativa no disponible', 'Ese servidor ya no sirve. Reintenta la reproducción.');
   const et2 = String(elegido.url).replace(/^https?:\/\//, '').split('/')[0];
-  const st = { url: elegido.url, mime: elegido.mime || 'video/mp4', label: ('Servidor ' + (idx + 1) + ' · ' + (et2 || 'extra')).slice(0, 48) };
+  const st = { url: elegido.url, mime: mimeDe(elegido.url, elegido.mime), label: ('Servidor ' + (idx + 1) + ' · ' + (et2 || 'extra')).slice(0, 48) };
   if (elegido.headers && Object.keys(elegido.headers).length) st.headers = Object.assign({}, elegido.headers);
   if (cap && Array.isArray(cap.subs) && cap.subs.length) st.subtitles = cap.subs;
   log('dlat stream alterno ' + idEp + '#' + idx + ': ' + et2);
