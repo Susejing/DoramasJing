@@ -272,6 +272,17 @@
 // arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
 // play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
 // las largas; el navegador SÍ trajo la home: 254180 letras).
+// v0.3.26 «EL PELDAÑO VIDSRC» (8 dic 2026, log 01:25-01:28): la mayoría del
+// catálogo kdla (títulos viejos o sin base multilingual) devuelve SOLO
+// «VidSrc Global (sin link)» — verificado desde el sandbox en todas las
+// variantes q/lang/ep para 273977; el sitio pinta sus 7 servidores
+// descifrando un paquete cifrado («Desencriptando servidores a la velocidad
+// de la luz») que no podemos leer. CURA: usar el MISMO VidSrc que la API
+// confiesa — su episodeUrl (vip-8) o el embed directo por TMDB ID
+// vidsrc.xyz/embed/tv?tmdb=ID&season=1&episode=N — como servidor extra en
+// la cola de capturas. Hosts += vidsrc.me, vidsrc.xyz (Kino pedirá
+// aprobar; vidsrc.me está bloqueado para herramientas externas pero la
+// captura del teléfono puede lograrlo).
 // v0.3.25 «EL PORTERO DE ANUNCIOS» (8 dic 2026, log 01:09-01:13): ¡KINO
 // REPRODUCIÓ VIDEO POR PRIMERA VEZ (outcome=ok, 1080p, 01:10:40)! Pero los
 // 2 «reproducidos» eran ANUNCIOS: la captura de primeload pescó la
@@ -379,7 +390,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.25';
+const VERSION = '0.3.26';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -1229,6 +1240,22 @@ registrarFuente({
             if (/^https?:\/\//.test(link)) s.link = link;
           }
           log('kdla scraper enlaces: ' + servidores.map(function (s) { return s.id + ' → ' + (s.link ? s.link.split('/')[2] : '(sin link)').slice(0, 40); }).join(' | ').slice(0, 400));
+          /* v0.3.26 «EL PELDAÑO VIDSRC»: la base multilingual de la API solo
+           * cubre los títulos nuevos (El arte de parecer Sarah, Mandarinas y
+           * 뿌리깊은 나무 devolvieron SOLO «VidSrc Global (sin link)» — log
+           * 01:25-01:26, y verificado desde el sandbox en TODAS las variantes
+           * q/lang/ep). El sitio pinta sus 7 servidores descifrando un paquete
+           * cifrado («Desencriptando servidores…») que no podemos leer. PERO el
+           * VidSrc que la API confiesa tiene embed directo por TMDB ID (el
+           * episodeUrl de vip-8): lo armamos nosotros y va a la cola de
+           * capturas. La ficha también puede traer episodeUrl pelado. */
+          const mEpUrl = /"episodeUrl":"(https?:\/\/[^"]+)"/.exec(String(tS));
+          if (mEpUrl && /^https?:\/\//.test(mEpUrl[1])) servidores.push({ id: 'vidsrc-ext', name: 'VidSrc (episodeUrl)', link: mEpUrl[1] });
+          const hayLink = servidores.some(function (s) { return s.link; });
+          if (!hayLink) {
+            servidores.push({ id: 'vidsrc-xyz', name: 'VidSrc (embed directo)', link: 'https://vidsrc.xyz/embed/tv?tmdb=' + idT + '&season=1&episode=' + epN });
+            log('kdla scraper: sin enlaces útiles — peldaño VidSrc directo (' + servidores[servidores.length - 1].link.slice(0, 70) + ')');
+          }
           /* barato primero: kino.fetch del embed — si su página trae
            * m3u8/mp4 pelados, Stream SIN captura; si delata un iframe de
            * player, ese iframe es el nuevo blanco. */
