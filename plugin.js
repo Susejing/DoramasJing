@@ -272,6 +272,20 @@
 // arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
 // play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
 // las largas; el navegador SÍ trajo la home: 254180 letras).
+// v0.3.28 «EL ÚLTIMO TREN» (8 dic 2026, log 09:14-09:16, teléfono ya en
+// 0.3.27): (1) kdla «La corona perfecta»: el juez dejó pasar el m3u8 de
+// primecdn AL INSTANTE y el player rebotó 403 OTRA VEZ (load_manifest x5,
+// log 09:14:45) — el stream vive amarrado a la sesión del navegador y ni
+// con headers se suelta. CURA: primecdn se trata como el progresivo — NO
+// viaja al instante, queda de RESPALDO y se sigue con el siguiente
+// servidor (Dood, Vidguard, Streamwish...); si nadie da m3u8 sano, viaja
+// el respaldo. (2) dlat «las nueve piezas»: los DOS players ajenos se
+// tragaron sus 25 s (abyssplayer timeout, listeamed timeout) y el ajax
+// calló; el resolver SE SALTABA la captura de la página («el player ajeno
+// ya se capturó») y el episodio moría sin último tren. CURA: la captura
+// de la página ya no se omite — corre de último con tope corto (12 s),
+// con el filtro DASH y el Referer del embedder de la 0.3.27; el SEGUNDO
+// player ajeno baja a 15 s para no comerse el presupuesto de 75 s.
 // v0.3.27 «EL JUEZ DEL MANIFIESTO» (8 dic 2026, log 01:37-01:41): los tres
 // rebotes del player con URL con nombre. (1) kdla «¿Cómo se traduce este
 // amor?»: primeload confesó 4 enlaces y se eligió un googlevideo
@@ -405,7 +419,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.27';
+const VERSION = '0.3.28';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -1337,10 +1351,14 @@ registrarFuente({
                    * (parsing_container_unsupported, log 01:37:22) — solo el
                    * manifiesto HLS se devuelve AL INSTANTE; un progresivo se
                    * guarda de respaldo y se sigue con el siguiente servidor. */
-                  if (/m3u8/.test(String(mS1.url))) return stS;
+                  /* v0.3.28: primecdn volvió a dar 403 CON headers y TODO (la
+                   * corona perfecta, log 09:14:45) — amarrado a la sesión
+                   * del navegador. NO viaja al instante: de respaldo, como
+                   * el progresivo, y se sigue con el siguiente servidor. */
+                  if (/m3u8/.test(String(mS1.url)) && !/primecdn\.co\//.test(String(mS1.url))) return stS;
                   if (!respaldoK) {
                     respaldoK = stS;
-                    log('kdla scraper: ' + s.id + ' confesó progresivo (no manifiesto) — de respaldo, sigo con el siguiente servidor');
+                    log('kdla scraper: ' + s.id + ' confesó ' + (/primecdn\.co\//.test(String(mS1.url)) ? 'primecdn (amarrado a sesión) — de respaldo' : 'progresivo (no manifiesto) — de respaldo') + ', sigo con el siguiente servidor');
                   }
                   continue;
                 }
@@ -1353,7 +1371,7 @@ registrarFuente({
             /* v0.3.27: nadie dio manifiesto — el progresivo de respaldo viaja
              * (puede funcionar en algunos servidores) antes de tirar la toalla. */
             if (respaldoK) {
-              log('kdla scraper: ningún servidor confesó manifiesto — viaja el progresivo de respaldo');
+              log('kdla scraper: ningún servidor confesó manifiesto sano — viaja el respaldo (primecdn o progresivo)');
               return respaldoK;
             }
           }
@@ -1889,7 +1907,7 @@ registrarFuente({
   /* v0.3.5: la captura viva, separada del Stream (la usa el resolver
    * principal Y las alternativas perezosas 'dlat2:' — memoria salvo
    * fresh). */
-  async capturaDeEpisodio(idEp, fresco) {
+  async capturaDeEpisodio(idEp, fresco, topeMs) {
     const id = String(idEp || '').trim();
     if (!fresco) {
       try {
@@ -1907,7 +1925,7 @@ registrarFuente({
        * servidores (el menú «Servidor» gana repuestos). */
       /* v0.3.13: 18 s en vez de 25 — la captura que va a fallar avisa
        * antes y el usuario no se queda girando media eternidad. */
-      const opts = { timeoutMs: 18000, autoplay: true };
+      const opts = { timeoutMs: Math.max(4000, Math.min(18000, Number(topeMs) || 18000)), autoplay: true }; /* v0.3.28: tope corto opcional para el último tren */
       if (kino.browser.captureAll === true) {
         opts.captureAll = true;
       }
@@ -1959,8 +1977,11 @@ registrarFuente({
     if (robado && robado.media && robado.media.length) {
       return streamDeCaptura(id, robado, false);
     }
-    const cap = dlatPlayerAjeno ? null : await this.capturaDeEpisodio(id, true);
-    if (dlatPlayerAjeno) log('dlat resolver ' + id + ': la captura de la página se omite (el player ajeno ya se capturó)');
+    /* v0.3.28 «EL ÚLTIMO TREN»: si el player ajeno falló (abyssplayer/
+     * listeamed se tragaron su captura y el ajax calló), la captura de la
+     * página YA NO se omite — corre de último con tope corto 12 s. */
+    const cap = await this.capturaDeEpisodio(id, true, dlatPlayerAjeno ? 12000 : undefined);
+    if (dlatPlayerAjeno) log('dlat resolver ' + id + ': el player ajeno falló — la captura de la página corre de último (último tren, 12 s)');
     if (cap && cap.media && cap.media.length) {
       return streamDeCaptura(id, cap, false);
     }
@@ -2433,9 +2454,10 @@ async function roboDeCargador(idEp, modoSonda) {
           }
           if (uAjeno.indexOf('//') === 0) uAjeno = 'https:' + uAjeno;
           if (!uAjeno || !/^https?:\/\//.test(uAjeno)) continue;
+          const tAjeno = dlatPlayerAjeno ? 15000 : 25000; /* v0.3.28: el SEGUNDO player ajeno baja a 15 s — que sobre presupuesto para el último tren */
           dlatPlayerAjeno = uAjeno;
           try {
-            const capA = await kino.browser.capture(uAjeno, { timeoutMs: 25000, autoplay: true }); /* docs: timeoutMs 1-25000 — 28000 era invalid_request (log 00:46:54) */
+            const capA = await kino.browser.capture(uAjeno, { timeoutMs: tAjeno, autoplay: true }); /* docs: timeoutMs 1-25000 — 28000 era invalid_request (log 00:46:54) */
             const mediaA = capA && Array.isArray(capA.media) ? capA.media : [];
             if (mediaA.length) {
               const memoA = { t: Date.now(), media: mediaA.slice(0, 4), subs: (capA && Array.isArray(capA.subtitles)) ? capA.subtitles : [], via: 'player-ajeno' };
