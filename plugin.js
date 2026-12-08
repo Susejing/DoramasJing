@@ -272,6 +272,20 @@
 // arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
 // play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
 // las largas; el navegador SÍ trajo la home: 254180 letras).
+// v0.3.22 «EL HTML DEL PLAYER» (8 dic 2026, log 00:38-00:41): TRES
+// CONFESIONES: (1) dlat: ¡listeamed.net se APROBÓ y su captura abrió
+// («start host listeamed.net allowed») pero «nothing playable» en 18 s;
+// y el 1er embed de la taquilla NO es URL sino HTML (div con iframe de
+// abyssplayer.com — el «invalid_request» volvió porque empieza con
+// «<div»). Cura: extraer la PRIMERA URL del HTML, normalizar https:,
+// saltar embeds sin URL, captura 18 s → 28 s y hosts += abyssplayer.
+// (2) kdla: el bucle nuevo funcionó (8 chunks confesaron pista o «SIN
+// pista») pero el chunk del player 35tv-btocsr3g.js quedó entre los 3
+// SIN PROBAR (11 distintos, tope 8) — tope 12. Y las menciones del
+// vuelo ahora usan claves FINAS (vip-|api/|filemoon|m3u8…) porque las
+// viejas casaban con el meta description (puro ruido del head).
+// (3) yandi: ¡«memoria yandi guardada: 1 fila(s), 20 tarjetas»! El
+// misterio del silencio CERRADO — el navegador trajo 133265 letras.
 // v0.3.21 «EL HOST DEL PLAYER» (8 dic 2026, log 21:50-00:28): el JUICIO
 // del caso dlat. La captura del player ajeno falló con DOS delatos:
 // (1) «invalid_request: the address must be http or https» — el 1er
@@ -327,7 +341,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.21';
+const VERSION = '0.3.22';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -1156,7 +1170,11 @@ registrarFuente({
             /* v0.3.19: el waitFor casó y JS pintó options con IDs (vip-0..8)
              * — el embed lo cobra una API. El vuelo del HTML RENDERIZADO
              * delata la ruta (api/, embed, servidor, source). */
-            if (conEspera) log('kdla play vuelo: ' + (mencionesDeClaves(htmlR, 'vip|api/|embed|iframe|servidor|source|taquilla', 5, 220).join(' ;; ').slice(0, 600) || 'nada'));
+            /* v0.3.22: claves FINAS — las viejas casaban con el meta
+             * description («servidores disponibles») y tragaban las 5
+             * menciones en ruido de head; ahora buscan el cobro real
+             * (vip- IDs, api/, nombres de server, m3u8) en el vuelo. */
+            if (conEspera) log('kdla play vuelo: ' + (mencionesDeClaves(htmlR, 'vip-|api/[a-z]|filemoon|dood\\.|vidguard|primeload|vidsrc|streamwish|m3u8|hls|taquilla', 6, 300).join(' ;; ').slice(0, 600) || 'nada'));
           } else {
             log('kdla play: el navegador no trajo página buena (' + (conEspera ? 'con espera, ' : 'sin espera, ') + htmlR.length + ' letras)');
           }
@@ -2128,14 +2146,23 @@ async function roboDeCargador(idEp, modoSonda) {
       if (!taquilla.length && tyEmbed.indexOf('dailymotion') < 0) {
         if (modoSonda) log('sonda taquilla dlat: player ajeno (' + String(tyEmbed).split('/')[2] + ') — la captura solo corre en play');
         else if (kino.browser && typeof kino.browser.capture === 'function') {
-          /* v0.3.21: el embed confesado suele venir protocol-relative
-           * («//listeamed.net/e/…», log 00:27) y la captura exige http(s) —
-           * anteponer https: antes de pescar. */
+          /* v0.3.22: el embed confesado llega de TRES formas: URL https,
+           * URL protocol-relative («//listeamed.net/e/…») o HTML del player
+           * (div con iframe de abyssplayer, log 00:41:10 — el «invalid_request»
+           * volvió porque empieza con «<div»). Extraer la PRIMERA URL del
+           * HTML, normalizar https: y dar MÁS tiempo (listeamed abrió con
+           * host aprobado pero «nothing playable» en 18 s → 28 s). */
           let uAjeno = String(tyEmbed);
+          if (uAjeno.charAt(0) === '<' || uAjeno.indexOf('<iframe') >= 0 || uAjeno.indexOf('<div') >= 0) {
+            const mHtml = uAjeno.match(/(?:https?:)?\/\/[a-z0-9.-]+\.[a-z]{2,}[^\s"'<>]*/i);
+            uAjeno = mHtml ? mHtml[0] : '';
+            log('dlat robo ' + id + ': el embed venía en HTML — ' + (uAjeno ? 'URL extraída: ' + uAjeno.slice(0, 120) : 'sin URL dentro'));
+          }
           if (uAjeno.indexOf('//') === 0) uAjeno = 'https:' + uAjeno;
+          if (!uAjeno || !/^https?:\/\//.test(uAjeno)) continue;
           dlatPlayerAjeno = uAjeno;
           try {
-            const capA = await kino.browser.capture(uAjeno, { timeoutMs: 18000, autoplay: true });
+            const capA = await kino.browser.capture(uAjeno, { timeoutMs: 28000, autoplay: true });
             const mediaA = capA && Array.isArray(capA.media) ? capA.media : [];
             if (mediaA.length) {
               const memoA = { t: Date.now(), media: mediaA.slice(0, 4), subs: (capA && Array.isArray(capA.subtitles)) ? capA.subtitles : [], via: 'player-ajeno' };
@@ -2247,9 +2274,9 @@ async function action(key) {
            * se reportan los que traen pista del cobro. */
           const preferidos = chunks.filter(function (c) { return c.indexOf('/app/') >= 0; });
           const cola = preferidos.concat(chunks.filter(function (c) { return c.indexOf('/app/') < 0; }));
-          log('kdla sondea chunks: ' + chunks.length + ' distintos (' + preferidos.length + ' de app/), probando hasta 8');
+          log('kdla sondea chunks: ' + chunks.length + ' distintos (' + preferidos.length + ' de app/), probando hasta 12');
           let conPista = 0;
-          for (const c of cola.slice(0, 8)) {
+          for (const c of cola.slice(0, 12)) {
             try {
               const rc = await kino.fetch(BASE_KDLA + c, { timeoutMs: 12000 });
               const tc = rc && rc.ok && rc.text ? await rc.text() : '';
@@ -2261,7 +2288,7 @@ async function action(key) {
               else { log('kdla chunk ' + c.split('/').pop() + ' (' + tc.length + ' letras): SIN pista'); }
             } catch (eC) { log('kdla chunk ' + c + ' falló: ' + ((eC && eC.message) || eC)); }
           }
-          log('kdla chunks revisados: ' + Math.min(8, cola.length) + ', con pista: ' + conPista);
+          log('kdla chunks revisados: ' + Math.min(12, cola.length) + ', con pista: ' + conPista);
         }
         return { message: 'La sondea del reproductor de Kdramas.lat terminó: lo que confesó quedó en el Registro. Mándame el Registro (Ajustes ▸ Registro de DoramasJing) y afino el play.' };
       }
