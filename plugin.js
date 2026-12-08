@@ -272,6 +272,22 @@
 // arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
 // play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
 // las largas; el navegador SÍ trajo la home: 254180 letras).
+// v0.3.20 «EL PLAYER AJENO» (8 dic 2026, log 21:23-21:26): TRES
+// CONFESIONES: (1) dlat: la taquilla de De nueve a seis SÍ CONFIESA
+// embed (dooplayer/34013/tv/1 y tv/2 «embed confesado» SIN negación de
+// metadata) pero NO es Dailymotion — cobrarDailymotion devuelve vacío,
+// el geo no aplica y el código mentía («no confesó»). Cura: log del URL
+// del embed y CAPTURA DEL PLAYER AJENO en play (el player de
+// streamwish/vidguard/filemoon suele arrancar solo; la captura pesca).
+// Además el ajax doo_player_ajax está MUERTO en TODO el sitio (hasta el
+// control erase responde {"embed_url":"","type":false}) y la captura de
+// la página se omite si ya se capturó el player (presupuesto).
+// (2) kdla: los 4 primeros chunks eran framework (React/Next) — la
+// sondea ahora prueba hasta 8 PRIORIZANDO los de /app/ y solo reporta
+// los que traen pista (api/|vip-|embed|filemoon|m3u8…).
+// (3) yandi: ¡tarjetas=10 en la home por navegador! La fila «Destacados
+// · Yandispoiler» EXISTE en el Inicio; la memoria de la pantalla no la
+// encontró — «memoria yandi guardada» al Registro para cazar el hueco.
 // v0.3.19 «LA TAQUILLA VIP» (8 dic 2026, log 21:11-21:14): ¡el waitFor
 // CASÓ! JS pintó los servidores de kdla como <option value="vip-0..8">
 // (Filemoon, Dood, Vidguard, Primeload, VidSrc, Streamwish) — IDs, no
@@ -297,7 +313,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.19';
+const VERSION = '0.3.20';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -1637,7 +1653,8 @@ registrarFuente({
     if (robado && robado.media && robado.media.length) {
       return streamDeCaptura(id, robado, false);
     }
-    const cap = await this.capturaDeEpisodio(id, true);
+    const cap = dlatPlayerAjeno ? null : await this.capturaDeEpisodio(id, true);
+    if (dlatPlayerAjeno) log('dlat resolver ' + id + ': la captura de la página se omite (el player ajeno ya se capturó)');
     if (cap && cap.media && cap.media.length) {
       return streamDeCaptura(id, cap, false);
     }
@@ -1969,7 +1986,12 @@ async function cobrarDailymotion(embed, modoSonda, paginaEpisodio) {
  * modoSonda=true escribe TODO en el Registro (scripts del tema, postid,
  * respuesta letra a letra de cada candidata): es la sondea nueva.
  * Sin postid o sin media: null limpio (la captura sigue de segundo resort). */
+/* v0.3.20: bandera del player ajeno — el resolver la lee para no
+ * gastar OTRO intento de captura sobre la página del episodio. */
+let dlatPlayerAjeno = null;
+
 async function roboDeCargador(idEp, modoSonda) {
+  dlatPlayerAjeno = null;
   const id = String(idEp || '').trim();
   const mx = /^([a-z0-9-]+?)(\d+)x(\d+)$/i.exec(id);
   if (!mx) return null;
@@ -2048,7 +2070,7 @@ async function roboDeCargador(idEp, modoSonda) {
         if (jT && typeof jT.embed_url === 'string' && jT.embed_url) tyEmbed = jT.embed_url;
       } catch (eJT) { /* no era json */ }
     }
-    if (modoSonda) log('sonda taquilla dlat: dooplayer/' + pid + '/tv/' + fuenteNum + ' → ' + (tyEmbed ? 'embed confesado' : tT.slice(0, 120)));
+    if (modoSonda) log('sonda taquilla dlat: dooplayer/' + pid + '/tv/' + fuenteNum + ' → ' + (tyEmbed ? 'embed confesado: ' + tyEmbed.slice(0, 120) : tT.slice(0, 120)));
     if (tyEmbed) {
       const cobra = await cobrarDailymotion(tyEmbed, modoSonda, BASE_DLAT + '/episodio/' + id + '/');
       for (const m of cobra) taquilla.push(m);
@@ -2081,6 +2103,27 @@ async function roboDeCargador(idEp, modoSonda) {
           }
         }
       }
+      /* v0.3.20 «EL PLAYER AJENO»: embed confesado que NO es Dailymotion
+       * (De nueve a seis, log 21:26) — el geo no aplica y el cobro
+       * devolvió vacío. La captura del player ajeno (suele arrancar
+       * solo) es la jugada; solo en play. */
+      if (!taquilla.length && tyEmbed.indexOf('dailymotion') < 0) {
+        if (modoSonda) log('sonda taquilla dlat: player ajeno (' + String(tyEmbed).split('/')[2] + ') — la captura solo corre en play');
+        else if (kino.browser && typeof kino.browser.capture === 'function') {
+          dlatPlayerAjeno = String(tyEmbed);
+          try {
+            const capA = await kino.browser.capture(String(tyEmbed), { timeoutMs: 18000, autoplay: true });
+            const mediaA = capA && Array.isArray(capA.media) ? capA.media : [];
+            if (mediaA.length) {
+              const memoA = { t: Date.now(), media: mediaA.slice(0, 4), subs: (capA && Array.isArray(capA.subtitles)) ? capA.subtitles : [], via: 'player-ajeno' };
+              try { if (kino.storage && typeof kino.storage.set === 'function') kino.storage.set('djResolv:' + id, memoA); } catch (eA2) { /* la memoria nunca rompe */ }
+              log('dlat robo ' + id + ': el player ajeno confesó ' + memoA.media.length + ' enlace(s) (' + String(mediaA[0].url || '').split('/')[2] + ')');
+              return memoA;
+            }
+            log('dlat robo ' + id + ': la captura del player ajeno no pescó');
+          } catch (eA) { log('dlat robo ' + id + ': la captura del player ajeno no pudo (' + ((eA && eA.code) || (eA && eA.message) || eA) + ')'); }
+        }
+      }
       if (taquilla.length) {
         const memo = { t: Date.now(), media: taquilla, subs: [], via: 'taquilla' };
         try { if (kino.storage && typeof kino.storage.set === 'function') kino.storage.set('djResolv:' + id, memo); } catch (eTT2) { /* la memoria nunca rompe */ }
@@ -2090,7 +2133,7 @@ async function roboDeCargador(idEp, modoSonda) {
     }
   }
   /* v0.3.17: la taquilla calla en play — el veredicto al Registro. */
-  if (!modoSonda) log('dlat mensajero ' + id + ': la taquilla (dooplayer fuentes 1-2) no confesó embed — probando el ajax');
+  if (!modoSonda) log('dlat mensajero ' + id + (dlatPlayerAjeno ? ': la taquilla confesó un player ajeno (' + String(dlatPlayerAjeno).split('/')[2] + ') y su captura no pescó — probando el ajax' : ': la taquilla (dooplayer fuentes 1-2) no confesó embed — probando el ajax'));
   const numePad = (nume.length < 2 ? '0' + nume : nume);
   const combos = [
     { post: pid, nume: nume, sece: sece },
@@ -2167,7 +2210,7 @@ async function action(key) {
       if (r && r.ok && r.text) {
         const html = String(r.text);
         const g = mediosGenericosDeHtml(html);
-        log('sonda reproductor kdla: /drama/303143/ver-1 status 200, ' + html.length + ' letras, media=' + g.media.length + (g.media.length ? ' → ' + g.media.map(function (x) { return x.url.slice(0, 90); }).join(' | ').slice(0, 250) : '') + ', iframes=' + g.iframes.length + (g.iframes.length ? ' → ' + g.iframes.join(' | ').slice(0, 300) : ''));
+        log('sonda reproductor kdla: /drama/303143/ver/1 status 200, ' + html.length + ' letras, media=' + g.media.length + (g.media.length ? ' → ' + g.media.map(function (x) { return x.url.slice(0, 90); }).join(' | ').slice(0, 250) : '') + ', iframes=' + g.iframes.length + (g.iframes.length ? ' → ' + g.iframes.join(' | ').slice(0, 300) : ''));
         log('sonda reproductor kdla: __next_f ' + (/self\.__next_f\.push/.test(html) ? 'PRESENTE' : 'ausente') + ' · menciones: ' + (mencionesDeClaves(html, 'm3u8|\.mp4|<iframe|player|servidores?|servers?|file\s*:', 6, 150).join(' ;; ').slice(0, 600) || 'NINGUNA'));
         /* v0.3.19: los servidores son IDs (vip-0..8) que JS pinta — el
          * embed lo cobra una API al elegir. Los chunks de /_next delatan
@@ -2175,15 +2218,24 @@ async function action(key) {
         {
           const chunks = [];
           const reCh = /\/_next\/static\/chunks\/[a-z0-9._\/%5B%5D-]+\.js/gi; let mCh;
-          while ((mCh = reCh.exec(html)) !== null && chunks.length < 10) { if (chunks.indexOf(mCh[0]) < 0) chunks.push(mCh[0]); }
-          log('kdla sondea chunks: ' + chunks.length + ' distintos, probando los primeros 4');
-          for (const c of chunks.slice(0, 4)) {
+          while ((mCh = reCh.exec(html)) !== null && chunks.length < 14) { if (chunks.indexOf(mCh[0]) < 0) chunks.push(mCh[0]); }
+          /* v0.3.20: los 4 primeros eran framework (React/Next, log 21:25).
+           * Prioridad: chunks de /app/ (el player vive ahí), tope 8; solo
+           * se reportan los que traen pista del cobro. */
+          const preferidos = chunks.filter(function (c) { return c.indexOf('/app/') >= 0; });
+          const cola = preferidos.concat(chunks.filter(function (c) { return c.indexOf('/app/') < 0; }));
+          log('kdla sondea chunks: ' + chunks.length + ' distintos (' + preferidos.length + ' de app/), probando hasta 8');
+          let conPista = 0;
+          for (const c of cola.slice(0, 8)) {
             try {
               const rc = await kino.fetch(BASE_KDLA + c, { timeoutMs: 12000 });
               const tc = rc && rc.ok && rc.text ? await rc.text() : '';
-              if (tc) log('kdla chunk ' + c.split('/').pop() + ' (' + tc.length + ' letras): ' + (mencionesDeClaves(tc, 'api/[a-z]|vip|servidores?|servers?|embed|source|taquilla|filemoon|dood\.|vidguard|primeload|vidsrc|streamwish', 4, 200).join(' ;; ').slice(0, 550) || 'SIN menciones'));
+              if (!tc) continue;
+              const men = mencionesDeClaves(tc, 'api/[a-z]|vip-|servers|embed|filemoon|dood\.|streamwish|vidguard|primeload|vidsrc|hls|m3u8|taquilla', 4, 200).join(' ;; ').slice(0, 550);
+              if (men) { conPista++; log('kdla chunk ' + c.split('/').pop() + ' (' + tc.length + ' letras): ' + men); }
             } catch (eC) { log('kdla chunk ' + c + ' falló: ' + ((eC && eC.message) || eC)); }
           }
+          log('kdla chunks revisados: ' + Math.min(8, cola.length) + ', con pista: ' + conPista);
         }
         return { message: 'La sondea del reproductor de Kdramas.lat terminó: lo que confesó quedó en el Registro. Mándame el Registro (Ajustes ▸ Registro de DoramasJing) y afino el play.' };
       }
@@ -2269,6 +2321,9 @@ function pantallaMemoriaSet(fid, filas) {
       fin = delgadas.concat(viejas).slice(0, 6);
     }
     kino.storage.set('djMemoria:' + fid, { t: Date.now(), filas: fin });
+    /* v0.3.20: la memoria de yandi no aparecía en la pantalla aunque la
+     * home pescó 10 tarjetas — rastro para cazar el hueco. */
+    log('memoria ' + fid + ' guardada: ' + fin.length + ' fila(s), ' + fin.reduce(function (a, f) { return a + (f.items || []).length; }, 0) + ' tarjetas');
   } catch (e) { /* la memoria falla sin miedo */ }
 }
 
