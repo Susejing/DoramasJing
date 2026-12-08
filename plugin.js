@@ -238,7 +238,23 @@
 // nuevas. (3) dlat: el play sigue dependiendo del reproductor del sitio
 // (captura agotada, players=0); corre «Sondear el cargador de
 // DoramasLatinoX» y manda el Registro.
-const VERSION = '0.3.14';
+// v0.3.15 «EL REPRODUCTOR DE KDLA» (7 dic 2026, capturas + log 19:11-20:15):
+// (1) GANADO CONFIRMADO: kdla lista capítulos en el teléfono (14 de «Mi
+// némesis», 29 de 뿌리깊은 나무) con refs del href real. (2) RESOLVER kdla
+// REAL: el ref ahora conserva el camino verbatim (kdla:/drama/ID/ver-N);
+// la página del capítulo se cosecha con mediosGenericosDeHtml (mp4/m3u8
+// directos → Stream; iframes de player sin anuncios → captura del
+// navegador con autoplay, escuela dlat geo); si nada confiesa,
+// menciones al Registro y sondea nueva. (3) SONDEA NUEVA «Sondear el
+// reproductor de Kdramas.lat» (/drama/303143/ver-1 en modo
+// diagnosticador: media, iframes, __next_f y menciones). (4) DLAT: el
+// sondeo del cargador CONFESÓ (dooplayer v2 entrega embed de Dailymotion
+// x8onmau/x8izpz3; la metadata de Dailymotion los negó con «not_found» —
+// candado de dominio; el geo-captura con embedder= SOLO corre en play):
+// probar el play de nuevo en esta versión y mandar el Registro.
+// (5) YANDI: el diagnóstico de anclas ahora TAMBIÉN vive en memoria y la
+// pantalla lo muestra (la línea larga del Registro se perdió una vez).
+const VERSION = '0.3.15';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -479,6 +495,62 @@ function anclasGenericas(html, tope) {
     out.push(u);
   }
   return out;
+}
+
+/* v0.3.15: cosecha genérica de medios de una página — mp4/m3u8 directos
+ * e iframes de player (sin anuncios conocidos). Base del play de kdla. */
+function mediosGenericosDeHtml(html) {
+  const t = String(html || '');
+  const media = [];
+  const vistos = {};
+  const iframes = [];
+  let m;
+  const reV = /https?:\/\/[^"'\s\\<>]+\.m3u8[^"'\s\\<>]*/gi;
+  while ((m = reV.exec(t)) !== null && media.length < 6) {
+    if (!vistos[m[0]]) { vistos[m[0]] = 1; media.push({ url: m[0], mime: 'application/x-mpegURL' }); }
+  }
+  const reP = /https?:\/\/[^"'\s\\<>]+\.mp4[^"'\s\\<>]*/gi;
+  while ((m = reP.exec(t)) !== null && media.length < 6) {
+    if (!vistos[m[0]]) { vistos[m[0]] = 1; media.push({ url: m[0], mime: 'video/mp4' }); }
+  }
+  const reI = /<iframe\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi;
+  while ((m = reI.exec(t)) !== null && iframes.length < 8) {
+    const u = m[1];
+    if (!/^https?:/i.test(u)) continue;
+    if (/googlesyndication|doubleclick|adservice|\/ads?\.|facebook|twitter|x\.com|instagram|tiktok|youtube\.com\/embed/i.test(u)) continue;
+    iframes.push(u);
+  }
+  return { media: media, iframes: iframes };
+}
+
+/* v0.3.15: contexto crudo alrededor de cada clave (el Registro delata
+ * cómo la página esconde el vídeo). Zonas sin solapar, texto en una
+ * línea. */
+function mencionesDeClaves(html, claves, tope, radio) {
+  const t = String(html || '');
+  const r = radio || 150;
+  const re = new RegExp('(?:' + claves + ')', 'gi');
+  const out = [];
+  let m;
+  let hasta = -1;
+  while ((m = re.exec(t)) !== null && out.length < (tope || 6)) {
+    const desde = Math.max(0, m.index - r);
+    if (desde < hasta) continue;
+    hasta = m.index + r;
+    out.push(t.slice(desde, hasta).replace(/\s+/g, ' '));
+  }
+  return out;
+}
+
+/* v0.3.15: el diagnóstico de yandi también vive en la MEMORIA — la línea
+ * larga del Registro puede perderse (el teléfono dejó de copiarla una
+ * vez), pero la pantalla siempre puede leerla. */
+function guardaDiagYandi(letras, vocab, anclas) {
+  try {
+    if (kino.storage && typeof kino.storage.set === 'function') {
+      kino.storage.set('djYandiDiag', JSON.stringify({ t: Date.now(), letras: letras, vocab: vocab, anclas: anclas.slice(0, 10) }));
+    }
+  } catch (eD) { /* la memoria nunca rompe */ }
 }
 
 /* La huérfana: ~3000 letras crudas alrededor de la primera ancla del
@@ -800,7 +872,10 @@ function kdlaEpisodiosDeHtml(t) {
       const href = mA ? mA[1] : '';
       const mX = /(\d+)x(\d+)/.exec(href);
       const temp = mX ? parseInt(mX[1], 10) : tempCtx;
-      const refId = href ? (String(href).replace(/^https?:\/\/[^/]+/, '').replace(/^\/+|\/+$/g, '').replace(/[^a-z0-9-]/gi, '-') || temp + 'x' + num) : temp + 'x' + num;
+      /* v0.3.15: el ref conserva el camino VERBATIM (con sus barras) —
+       * limpiarlo a rayitas perdía la distinción entre «ver-1» y «ver/1»
+       * y el resolve no puede reconstruir la URL a ciegas. */
+      const refId = href ? String(href).replace(/^https?:\/\/[^/]+/, '') : '/' + temp + 'x' + num;
       empuja(temp, num, refId, 'Episodio ' + num);
     }
     if (eps.length) log('kdla episodios: ' + eps.length + ' episodios cosechados de la lista renderizada (refs: ' + eps.slice(0, 3).map(function (e) { return e.ref; }).join(' | ') + (eps.length > 3 ? '…' : '') + ')');
@@ -904,8 +979,62 @@ registrarFuente({
     return eps;
   },
 
-  async resolver() {
-    throw errorDe('unavailable', 'resolver kdla pendiente', 'Kdramas.lat esconde los servidores detrás de JavaScript (la lista de capítulos también): es el pendiente gordo de la 0.4. Mira este dorama en DoramasLatinoX o en la otra fuente mientras tanto.');
+  async resolver(ref) {
+    /* v0.3.15 «EL REPRODUCTOR DE KDLA»: el ref del episodio es el camino
+     * de la ficha (p. ej. kdla:/drama/303143/ver-1). La página del
+     * capítulo puede traer el vídeo directo (mp4/m3u8) o un iframe de
+     * player: media directa → Stream; iframe → captura del navegador
+     * (escuela dlat geo); nada → menciones al Registro y sondea. */
+    const bruto = String(ref || '').replace(/^kdla:/, '').replace(/^\/+|\/+$/g, '');
+    if (!bruto) {
+      throw errorDe('not_found', 'ref kdla inválida', 'Ese capítulo ya no es válido. Vuelve a abrir la ficha.');
+    }
+    const caminos = [bruto];
+    /* refs viejos (0.3.14) con rayitas: dos lecturas probables */
+    const mDash = /^drama-(\d+)-(.+)$/.exec(bruto);
+    if (mDash) {
+      caminos.length = 0;
+      caminos.push('drama/' + mDash[1] + '/' + mDash[2]);
+      caminos.push('drama/' + mDash[1] + '/' + mDash[2].replace(/-/g, '/'));
+    }
+    let pagina = null;
+    let caminoUsado = null;
+    for (const c of caminos) {
+      const r = await traerPagina(BASE_KDLA + '/' + c, { timeoutMs: 14000 });
+      if (r && r.ok && r.text) { pagina = r; caminoUsado = c; break; }
+    }
+    if (!pagina) {
+      throw errorDe('unavailable', 'kdla play sin página', 'Kdramas.lat no abrió la página del capítulo. Revisa tu conexión y reintenta; si sigue, corre la sondea de Kdramas.lat.');
+    }
+    const html = String(pagina.text);
+    const g = mediosGenericosDeHtml(html);
+    log('kdla play ' + caminoUsado + ': página ' + html.length + ' letras, media=' + g.media.length + ', iframes=' + g.iframes.length + (g.iframes.length ? ' → ' + g.iframes.join(' | ').slice(0, 200) : ''));
+    if (!g.media.length) {
+      const menc = mencionesDeClaves(html, 'm3u8|\\.mp4|<iframe|player|servidores?|servers?|file\\s*:', 6, 160);
+      if (menc.length) log('kdla play menciones: ' + menc.join(' ;; ').slice(0, 600));
+    }
+    if (g.media.length) {
+      log('kdla play: media directa confesada (' + g.media[0].url.slice(0, 100) + ')');
+      return { url: g.media[0].url, mime: g.media[0].mime, label: 'Kdramas.lat', headers: { Referer: BASE_KDLA + '/' } };
+    }
+    if (g.iframes.length && kino.browser && typeof kino.browser.capture === 'function') {
+      for (const uI of g.iframes.slice(0, 2)) {
+        try {
+          const cap = await kino.browser.capture(uI, { timeoutMs: 20000, autoplay: true });
+          const ms = cap && Array.isArray(cap.media) ? cap.media : [];
+          if (ms.length) {
+            log('kdla play: la captura del iframe pescó ' + ms.length + ' enlace(s) (' + String(ms[0].url || '').slice(0, 100) + ')');
+            const st = { url: ms[0].url, mime: ms[0].mime || 'video/mp4', label: 'Kdramas.lat' };
+            if (cap && Array.isArray(cap.subtitles) && cap.subtitles.length) st.subtitles = cap.subtitles;
+            return st;
+          }
+          log('kdla play: la captura del iframe no pescó: ' + uI.slice(0, 120));
+        } catch (eC) {
+          log('kdla play: la captura no pudo: ' + ((eC && eC.code) || (eC && eC.message) || eC));
+        }
+      }
+    }
+    throw errorDe('unavailable', 'kdla play sin patrón aún', 'La página del capítulo abrió pero el vídeo no confesó todavía. Corre «Sondear el reproductor de Kdramas.lat» (Ajustes ▸ DoramasJing) y mándame el Registro.');
   }
 });
 
@@ -1012,7 +1141,7 @@ registrarFuente({
     if (rta1 && rta1.ok) {
       const items = tarjetasDe(rta1.text, BASE_YANDI, PATRON_YANDI, 'yandi');
       if (items.length) return items.slice(0, 25);
-      log('yandi buscar: /?s= trajo ' + String(rta1.text).length + ' letras pero 0 tarjetas (' + vocabularioDe(rta1.text) + ') — anclas: ' + anclasGenericas(rta1.text).join(' | ').slice(0, 600));
+      { const ag = anclasGenericas(rta1.text); guardaDiagYandi(String(rta1.text).length, vocabularioDe(rta1.text), ag); log('yandi buscar: /?s= trajo ' + String(rta1.text).length + ' letras pero 0 tarjetas (' + vocabularioDe(rta1.text) + ') — anclas: ' + ag.join(' | ').slice(0, 600)); }
     }
     /* Respaldo honesto: caminar /series/ y filtrar por título. */
     const rta2 = await traerPagina(BASE_YANDI + '/series/', { timeoutMs: 12000 });
@@ -1028,13 +1157,13 @@ registrarFuente({
       (async () => {
         const r = await traerPagina(BASE_YANDI + '/', 10000);
         const items = r && r.ok ? tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 20) : [];
-        if (r && r.ok && !items.length) log('yandi portada: inicio trajo ' + String(r.text).length + ' letras pero 0 tarjetas (' + vocabularioDe(r.text) + ') — anclas: ' + anclasGenericas(r.text).join(' | ').slice(0, 600));
+        if (r && r.ok && !items.length) { const ag = anclasGenericas(r.text); guardaDiagYandi(String(r.text).length, vocabularioDe(r.text), ag); log('yandi portada: inicio trajo ' + String(r.text).length + ' letras pero 0 tarjetas (' + vocabularioDe(r.text) + ') — anclas: ' + ag.join(' | ').slice(0, 600)); }
         return items.length ? { id: 'yandi-inicio', title: 'Destacados · Yandispoiler', ref: 'yandi-inicio', items: items } : null;
       })(),
       (async () => {
         const r = await traerPagina(BASE_YANDI + '/series/', 12000);
         const items = r && r.ok ? tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 20) : [];
-        if (r && r.ok && !items.length) log('yandi portada: /series/ trajo ' + String(r.text).length + ' letras pero 0 tarjetas (' + vocabularioDe(r.text) + ') — anclas: ' + anclasGenericas(r.text).join(' | ').slice(0, 600));
+        if (r && r.ok && !items.length) { const ag = anclasGenericas(r.text); guardaDiagYandi(String(r.text).length, vocabularioDe(r.text), ag); log('yandi portada: /series/ trajo ' + String(r.text).length + ' letras pero 0 tarjetas (' + vocabularioDe(r.text) + ') — anclas: ' + ag.join(' | ').slice(0, 600)); }
         return items.length ? { id: 'yandi-series', title: 'Series · Yandispoiler', ref: 'yandi-series', items: items } : null;
       })()
     ];
@@ -1055,7 +1184,7 @@ registrarFuente({
         throw errorDe('unavailable', 'yandispoiler ' + motivos(r), 'Yandispoiler no respondió. Revisa tu conexión o inténtalo en un rato.');
       }
       const items = tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 60);
-      if (!items.length) log('yandi hoja /series/: ' + String(r.text).length + ' letras, 0 tarjetas (' + vocabularioDe(r.text) + ') — anclas: ' + anclasGenericas(r.text).join(' | ').slice(0, 600));
+      if (!items.length) { const ag = anclasGenericas(r.text); guardaDiagYandi(String(r.text).length, vocabularioDe(r.text), ag); log('yandi hoja /series/: ' + String(r.text).length + ' letras, 0 tarjetas (' + vocabularioDe(r.text) + ') — anclas: ' + ag.join(' | ').slice(0, 600)); }
       const next = items.length >= 40 ? String(pag + 1) : null;
       return { items: items, next: next };
     }
@@ -1063,7 +1192,7 @@ registrarFuente({
     const r = await traerPagina(BASE_YANDI + '/', 10000);
     if (!r || !r.ok) throw errorDe('unavailable', 'yandispoiler ' + motivos(r), 'Yandispoiler no respondió.');
     const items0 = tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 60);
-    if (!items0.length) log('yandi hoja inicio: ' + String(r.text).length + ' letras, 0 tarjetas (' + vocabularioDe(r.text) + ') — anclas: ' + anclasGenericas(r.text).join(' | ').slice(0, 600));
+    if (!items0.length) { const ag = anclasGenericas(r.text); guardaDiagYandi(String(r.text).length, vocabularioDe(r.text), ag); log('yandi hoja inicio: ' + String(r.text).length + ' letras, 0 tarjetas (' + vocabularioDe(r.text) + ') — anclas: ' + ag.join(' | ').slice(0, 600)); }
     return { items: items0, next: null };
   },
 
@@ -1088,6 +1217,7 @@ registrarFuente({
       eps = await episodiosYandiCosecha(r1, slug);
     }
     if (!eps.length) {
+      { const ag = r1 && r1.text ? anclasGenericas(r1.text) : []; if (ag.length) guardaDiagYandi(r1 && r1.text ? String(r1.text).length : 0, vocabularioDe(r1.text || ''), ag); }
       log('yandi episodios ' + slug + ': sin cosecha (ficha ' + (r1 && r1.text ? String(r1.text).length : 0) + ' letras) — anclas de la ficha: ' + (r1 && r1.text ? anclasGenericas(r1.text).join(' | ').slice(0, 600) : 'sin ficha'));
       throw errorDe('unavailable', 'yandi episodios cerrados', 'Yandispoiler abrió la ficha pero no publicó anclas de episodios (cambió su estructura). Corre la sondea de Yandispoiler (ahora vuelca las menciones de «Episodio») y prueba este título en DoramasLatinoX.');
     }
@@ -1919,6 +2049,23 @@ async function action(key) {
     const destinos = ['/', '/series', '/drama/70754', '/drama/303143', '/buscar?q=amor'];
     return { message: await sondeaFuente('Kdramas.lat', BASE_KDLA, destinos, PATRON_KDLA, 'capitulo|episodio') };
   }
+  if (key === 'sondaKdlaPlay') {
+    /* v0.3.15: la ficha del capítulo REAL («Mi némesis» 1x1) en modo
+     * diagnosticador — delata dónde esconde el vídeo la página. */
+    try {
+      const r = await traerPagina(BASE_KDLA + '/drama/303143/ver-1', { timeoutMs: 14000 });
+      if (r && r.ok && r.text) {
+        const html = String(r.text);
+        const g = mediosGenericosDeHtml(html);
+        log('sonda reproductor kdla: /drama/303143/ver-1 status 200, ' + html.length + ' letras, media=' + g.media.length + (g.media.length ? ' → ' + g.media.map(function (x) { return x.url.slice(0, 90); }).join(' | ').slice(0, 250) : '') + ', iframes=' + g.iframes.length + (g.iframes.length ? ' → ' + g.iframes.join(' | ').slice(0, 300) : ''));
+        log('sonda reproductor kdla: __next_f ' + (/self\.__next_f\.push/.test(html) ? 'PRESENTE' : 'ausente') + ' · menciones: ' + (mencionesDeClaves(html, 'm3u8|\\.mp4|<iframe|player|servidores?|servers?|file\\s*:', 6, 150).join(' ;; ').slice(0, 600) || 'NINGUNA'));
+        return { message: 'La sondea del reproductor de Kdramas.lat terminó: lo que confesó quedó en el Registro. Mándame el Registro (Ajustes ▸ Registro de DoramasJing) y afino el play.' };
+      }
+      return { message: 'La sondea del reproductor no pudo abrir la página del capítulo (' + ((r && r.status) || 'sin respuesta') + '). Mándame el Registro igual.' };
+    } catch (eS) {
+      return { message: 'La sondea del reproductor falló: ' + ((eS && eS.message) || eS) + '. Mándame el Registro igual.' };
+    }
+  }
   if (key === 'sondaYandi') {
     const destinos = ['/', '/series/', '/series/love-in-disguise/', '/temporadas/love-in-disguise-temporada-1/', '/episodios/love-in-disguise-1x9/'];
     return { message: await sondeaFuente('Yandispoiler', BASE_YANDI, destinos, PATRON_YANDI, 'episodio') };
@@ -2067,6 +2214,19 @@ function rielDePantalla(fila) {
   return riel;
 }
 
+/* v0.3.15: el diagnóstico de yandi leído de la memoria para la pantalla
+ * (la línea del Registro se puede perder; la pantalla no). */
+function leerDiagYandi() {
+  try {
+    const bruto = kino.storage && typeof kino.storage.get === 'function' ? kino.storage.get('djYandiDiag') : null;
+    if (!bruto) return null;
+    const j = typeof bruto === 'string' ? JSON.parse(bruto) : bruto;
+    if (!j || !Array.isArray(j.anclas) || !j.anclas.length) return null;
+    const hace = j.t ? Math.round((Date.now() - j.t) / 60000) : null;
+    return 'Yandi sin datos — su home (' + (j.letras || '?') + ' letras' + (hace != null ? ', hace ' + hace + ' min' : '') + ') trajo estas anclas: ' + j.anclas.join(' | ');
+  } catch (eD) { return null; }
+}
+
 async function screen(arg) {
   const a = arg || {};
   const state = a.state && typeof a.state === 'object' ? a.state : {};
@@ -2110,9 +2270,15 @@ async function screen(arg) {
       for (const riel of b.rieles) hijos.push(riel);
       cuerpo.push({ type: 'Column', gap: 12, children: hijos });
     }
+    const diagT = leerDiagYandi();
+    if (diagT) cuerpo.push({ type: 'Text', text: diagT.slice(0, 800), style: 'caption', padding: 4 });
     cuerpo.push({ type: 'Text', text: 'DoramasJing v' + VERSION + ' · El dorama con la firma de Susejing', style: 'caption', padding: 4 });
   } else {
     for (const fila of filas) cuerpo.push(rielDePantalla(fila));
+    if ((fuenteValidaPantalla(state.fuente) || '') === 'yandi') {
+      const diagT2 = leerDiagYandi();
+      if (diagT2) cuerpo.push({ type: 'Text', text: diagT2.slice(0, 800), style: 'caption', padding: 4 });
+    }
     cuerpo.push({ type: 'Text', text: 'DoramasJing v' + VERSION + ' · El dorama con la firma de Susejing', style: 'caption', padding: 4 });
   }
   return {

@@ -1,10 +1,10 @@
 {
   "id": "doramasjing",
   "name": "DoramasJing",
-  "version": "0.3.14",
+  "version": "0.3.15",
   "apiVersion": 20,
   "entry": "plugin.js",
-  "description": "Doramas en latino y subtitulado: búsqueda, Inicio, catálogo, fichas, episodios y reproductor en tres fuentes (Kdramas.lat, Yandispoiler y DoramasLatinoX). La 0.3.14 cosecha la lista de capítulos de Kdramas.lat que ya se renderiza (buscando hacia atrás la ancla de cada «Episodio N») y hace que Yandispoiler delate sus URLs nuevas en el Registro. El sello de Susejing.",
+  "description": "Doramas en latino y subtitulado: búsqueda, Inicio, catálogo, fichas, episodios y reproductor en tres fuentes (Kdramas.lat, Yandispoiler y DoramasLatinoX). La 0.3.15 trae el REPRODUCTOR de Kdramas.lat (capítulo, medios directos o iframe por captura) y una sondea nueva del reproductor. El sello de Susejing.",
   "author": "Susejing",
   "homepage": "https://github.com/Susejing/DoramasJing",
   "visualBrowser": true,
@@ -63,6 +63,12 @@
       "type": "action",
       "label": "Sondear Kdramas.lat",
       "hint": "Prueba el catálogo y fichas de Kdramas.lat y anota en el registro"
+    },
+    {
+      "key": "sondaKdlaPlay",
+      "type": "action",
+      "label": "Sondear el reproductor de Kdramas.lat",
+      "hint": "Abre la página de un capítulo real y anota dónde esconde el vídeo"
     },
     {
       "key": "sondaYandi",
