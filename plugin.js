@@ -272,6 +272,21 @@
 // arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
 // play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
 // las largas; el navegador SÍ trajo la home: 254180 letras).
+// v0.3.31 «EL JUEZ DEL MANIFIESTO DLAT» (8 dic 2026, log 10:20-10:26): el
+// trampa de la 0.3.30 FUNCIONÓ (el m3u8 real ?af=… viajó completo) y AUN
+// ASÍ parsing_manifest_malformed x5 en urgencias 1x11 — el manifiesto
+// huele a amarrado a la sesión del navegador (como primecdn). CURA: en
+// streamDeCaptura, ANTES de viajar, kino.fetch del candidato (6 s, sus
+// headers o Referer BASE_DLAT) — si la respuesta no empieza con #EXTM3U,
+// se descarta y se prueba el siguiente (hasta 3 candidatos); en fallo del
+// fetch NO se descarta; si nadie pasa, viaja el primero igual. El Registro
+// delata QUÉ contestó el CDN («el juez probó … → HLS VÁLIDO / NO es HLS →
+// …»). (2) vidsrc.me: 8 timeouts seguidos esta ronda (4 títulos × 2
+// intentos) — cuando la API confiesa episodeUrl de vidsrc.me, el gemelo
+// vidsrc.xyz (embed directo) se pushea DE ÚLTIMO en la cola (otro dominio,
+// otro billete de lotería). (3) 229891: primeload se saltó ✓ pero las
+// capturas de voe.sx/uqload dieron not_allowed — el play quedó left_early
+// (el usuario cerró antes de ~20 s): contexto muerto, no es bug.
 // v0.3.30 «EL MANIFIESTO TRAMPA» (8 dic 2026, log 10:00-10:07, ¡DOS GOLES
 // DEL PELDAÑO!): El arte de parecer Sarah 273977 y El juego del calamar
 // 93405 corrieron por vidsrc-ext → moon.goldenkite.top, outcome=ok
@@ -449,7 +464,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.30';
+const VERSION = '0.3.31';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -535,7 +550,7 @@ function mimeDe(url, mime) {
  * como copias perezosas etiquetadas { label, ref } que Kino captura solo
  * si la principal falla (contrato:Stream.label ≤ 48, ref ≤ 512;
  * resolve tiene 75 s — 2-3 servidores, NUNCA todos a la vez). */
-function streamDeCaptura(id, cap, desdeMemoria) {
+async function streamDeCaptura(id, cap, desdeMemoria) {
   let media = (cap && Array.isArray(cap.media)) ? cap.media : [];
   const subs = (cap && Array.isArray(cap.subs)) ? cap.subs : [];
   /* v0.3.25: los anuncios del pre-roll no son el dorama (lección de la
@@ -561,8 +576,35 @@ function streamDeCaptura(id, cap, desdeMemoria) {
   if (trampaM.length && sanosM.length) log('dlat robo ' + id + ': ' + trampaM.length + ' manifiesto(s) trampa (?error=) al fondo — el real va primero');
   limpios = sanosM.concat(otrosM, trampaM);
   media = limpios;
-  const primero = media[0] || {};
+  /* v0.3.31 «EL JUEZ DEL MANIFIESTO DLAT»: tras el trampa, el m3u8 REAL
+   * (?af=…) viajó completo y aun así parsing_manifest_malformed x5 (log
+   * 10:24-10:25, urgencias 1x11) — sospecha: el manifiesto vive amarrado
+   * a la sesión del navegador (como primecdn) y sin sus galletas el CDN
+   * contesta algo que no es HLS. Cura Y diagnóstico: ANTES de viajar,
+   * kino.fetch del candidato — si la respuesta no empieza con #EXTM3U,
+   * el candidato se descarta y se prueba el siguiente; y el Registro
+   * delata QUÉ contestó el CDN al player de Kino. En fallo del fetch NO
+   * se descarta (sin evidencia no se castiga). Si nadie pasa, viaja el
+   * primero igual, con el Registro honesto. */
+  const juezDlat = [];
+  for (const mC of media.slice(0, 3)) {
+    if (!mC || !mC.url) continue;
+    const hC = mC.headers && Object.keys(mC.headers).length ? Object.assign({}, mC.headers) : { Referer: BASE_DLAT + '/' };
+    let okC = true, vueloC = '';
+    try {
+      const rC = await kino.fetch(mC.url, { timeoutMs: 6000, headers: hC });
+      const tC = rC && typeof rC.text === 'function' ? await rC.text() : String((rC && rC.text) || '');
+      const sC = String(tC);
+      const esLista = /^\s*#EXTM3U/.test(sC.slice(0, 200));
+      vueloC = (rC && rC.status) + ', ' + sC.length + ' letras, ' + (esLista ? 'HLS VÁLIDO' : 'NO es HLS → ' + sC.slice(0, 100).replace(/\s+/g, ' '));
+      if (!esLista) okC = false;
+    } catch (eC) { vueloC = 'el fetch no pudo (' + ((eC && eC.code) || (eC && eC.message) || eC) + ') — sin veredicto'; }
+    log('dlat stream ' + id + ': el juez probó ' + String(mC.url).replace(/^https?:\/\//, '').slice(0, 90) + ' → ' + vueloC);
+    if (okC) juezDlat.push({ m: mC, h: hC });
+  }
+  const primero = (juezDlat[0] && juezDlat[0].m) || media[0] || {};
   if (!primero.url) throw errorDe('unavailable', 'sin media', 'Ese servidor no está disponible ahora. Reintenta la reproducción.');
+  if (!juezDlat.length) log('dlat stream ' + id + ': ningún candidato pasó el juez — viaja el primero igual');
   const headers = primero && primero.headers ? Object.assign({}, primero.headers) : undefined;
   const et = String(primero.url || '').replace(/^https?:\/\//, '').split('/')[0];
   const st = {
@@ -1348,6 +1390,13 @@ registrarFuente({
           if (!hayLink) {
             servidores.push({ id: 'vidsrc-xyz', name: 'VidSrc (embed directo)', link: 'https://vidsrc.xyz/embed/tv?tmdb=' + idT + '&season=1&episode=' + epN });
             log('kdla scraper: sin enlaces útiles — peldaño VidSrc directo (' + servidores[servidores.length - 1].link.slice(0, 70) + ')');
+          } else if (mEpUrl && /vidsrc\.me/.test(mEpUrl[1])) {
+            /* v0.3.31: vidsrc.me es lotería y esta noche salió 8 timeouts
+             * seguidos (log 10:20-10:24) — el embed gemelo vidsrc.xyz (otro
+             * dominio, otro billete) va DE ÚLTIMO en la cola: si los
+             * servidores reales no alcanzan cupo, se prueba él. */
+            servidores.push({ id: 'vidsrc-xyz', name: 'VidSrc (embed gemelo)', link: 'https://vidsrc.xyz/embed/tv?tmdb=' + idT + '&season=1&episode=' + epN });
+            log('kdla scraper: vidsrc.me en la cola — gemelo vidsrc.xyz como último billete');
           }
           /* barato primero: kino.fetch del embed — si su página trae
            * m3u8/mp4 pelados, Stream SIN captura; si delata un iframe de
