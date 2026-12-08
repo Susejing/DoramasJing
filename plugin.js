@@ -272,6 +272,22 @@
 // arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
 // play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
 // las largas; el navegador SÍ trajo la home: 254180 letras).
+// v0.3.29 «EL BUG DEL BREAK» (8 dic 2026, log 09:36-09:46, kdla ya GANA:
+// Belleza verdadera y Los chicos son mejores que las flores corrieron HLS
+// real por ghbrisk, outcome=ok 852x480 — y el guardia primecdn funcionó).
+// (1) EL BUG: en la cola de capturas kdla, `if (!s.link || capturas >= 2)
+// break;` PARTÍA la cola en el primer servidor sin link (VidSrc Global va
+// primero en los títulos viejos) y el peldaño vidsrc-ext/vidsrc-xyz (al
+// FINAL) JAMÁS se capturaba — Goblin, Love Alarm, Beso dinamita y El arte
+// de parecer Sarah morían en «sin patrón aún». CURA: continue, no break.
+// (2) La API confiesa episodeUrl de vidsrc.me para esos títulos (sondea
+// 09:52): con el break arreglado, vidsrc-ext entra a captura por fin.
+// (3) primeload se SALTA (solo confiesa primecdn muerto o anuncios); cap
+// de capturas 2→3. (4) el stub.mp4 de ok.ru (video placeholder de 1 s,
+// outcome=ok falso x2) entra al portero de anuncios. (5) dlat: el vuelo
+// del URL elegido en los logs de stream/alterno/GEO (el
+// parsing_manifest_malformed de urgencias quedó sin datos: ahora el
+// Registro delata la URL exacta que viajó).
 // v0.3.28 «EL ÚLTIMO TREN» (8 dic 2026, log 09:14-09:16, teléfono ya en
 // 0.3.27): (1) kdla «La corona perfecta»: el juez dejó pasar el m3u8 de
 // primecdn AL INSTANTE y el player rebotó 403 OTRA VEZ (load_manifest x5,
@@ -419,7 +435,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.28';
+const VERSION = '0.3.29';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -464,7 +480,11 @@ function esAnuncio(url) {
   const u = String(url || '');
   return /\/creatives\//.test(u) || /ads-us\./.test(u) || /cat-bolt\./.test(u)
     || /doubleclick\./.test(u) || /googlesyndication\./.test(u) || /googletagservices\./.test(u)
-    || /\/ads?\//.test(u) || /adcreative/i.test(u) || /\/banners?\//.test(u);
+    || /\/ads?\//.test(u) || /adcreative/i.test(u) || /\/banners?\//.test(u)
+    /* v0.3.29: el «stub.mp4» de ok.ru (st-ok.cdn-vk.ru) es el video
+     * placeholder de ~1 s que la captura pesca sin click — NO es el
+     * dorama (engañó dos veces con outcome=ok, log 09:37 y 09:40). */
+    || /\/stub\.mp4($|\?)/.test(u) || /cdn-vk\.ru\/res\/i\/video/.test(u);
 }
 
 /* v0.3.25: el juececito del capture kdla — prefiere manifiestos HLS
@@ -543,7 +563,10 @@ function streamDeCaptura(id, cap, desdeMemoria) {
     alts.push({ label: ('Servidor ' + (i + 1) + ' · ' + (et2 || 'extra')).slice(0, 48), ref: 'dlat2:' + id + ':' + i });
   }
   if (alts.length) st.alternatives = alts;
-  log('dlat stream ' + id + (desdeMemoria ? ' (memoria)' : '') + ': principal ' + et + (alts.length ? ' +' + alts.length + ' alternativa(s)' : ''));
+  /* v0.3.29: el vuelo del URL elegido (cola + mime) — el
+   * parsing_manifest_malformed de urgencias (log 09:45) se quedó sin
+   * datos: ahora el Registro delata EXACTAMENTE qué URL viajó. */
+  log('dlat stream ' + id + (desdeMemoria ? ' (memoria)' : '') + ': principal ' + et + ' · ' + String(primero.url || '').slice(0, 140) + ' · mime ' + st.mime + (alts.length ? ' +' + alts.length + ' alternativa(s)' : ''));
   return st;
 }
 
@@ -1330,7 +1353,18 @@ registrarFuente({
             let capturas = 0;
             let respaldoK = null; /* v0.3.27: progresivo guardado por si ningún servidor da manifiesto */
             for (const s of servidores) {
-              if (!s.link || capturas >= 2) break;
+              /* v0.3.29 «EL BUG DEL BREAK»: era `if (!s.link || capturas >= 2) break;`
+               * — el PRIMER servidor sin link (VidSrc Global, que la API lista
+               * primero en los títulos viejos) PARTÍA la cola y el peldaño
+               * vidsrc-ext/vidsrc-xyz (empujado AL FINAL) JAMÁS se capturaba.
+               * Por eso el peldaño VidSrc nunca disparó en Goblin, Love Alarm,
+               * Beso dinamita y El arte de parecer Sarah (log 09:37-09:39). */
+              if (capturas >= 3) break; /* v0.3.29: 2→3 (ghbrisk responde en ~5 s, queda presupuesto) */
+              if (!s.link) continue;
+              /* v0.3.29: primeload se salta — su única cosecha es primecdn
+               * (amarrado a la sesión del navegador, 403 tres veces: 01:11,
+               * 09:14 y 09:41) o anuncios; no merece una captura. */
+              if (/^https?:\/\/([^\/]*\.)?primeload\.co\//i.test(s.link)) { log('kdla scraper: ' + s.id + ' (primeload) se salta — solo confiesa primecdn muerto o anuncios'); continue; }
               capturas++;
               try {
                 log('kdla scraper captura ' + s.id + ' (' + s.name + '): ' + s.link.slice(0, 100));
@@ -1935,7 +1969,7 @@ registrarFuente({
         if (media.length) {
           const memo = { t: Date.now(), media: media.slice(0, 4), subs: cap.subtitles || [] };
           try { if (kino.storage && typeof kino.storage.set === 'function') kino.storage.set('djResolv:' + id, memo); } catch (eS) {}
-          log('dlat resolver ' + id + ': la captura pescó ' + media.length + ' servidor(es) — ' + media.map(function (m) { return String(m.url || '').split('/')[2] || '?'; }).join(', '));
+          log('dlat resolver ' + id + ': la captura pescó ' + media.length + ' servidor(es) — ' + media.map(function (m) { return String(m.url || '').slice(0, 110); }).join(' | ')); /* v0.3.29: vuelo del URL */
           return memo;
         }
         log('dlat resolver ' + id + ': la captura no pescó video');
@@ -2186,7 +2220,7 @@ async function resolverAlternoDlat(idEp, idx) {
   if (elegido.headers && Object.keys(elegido.headers).length) st.headers = Object.assign({}, elegido.headers);
   else st.headers = { Referer: BASE_DLAT + '/' }; /* 0.3.27: Referer del embedder de respaldo */
   if (cap && Array.isArray(cap.subs) && cap.subs.length) st.subtitles = cap.subs;
-  log('dlat stream alterno ' + idEp + '#' + idx + ': ' + et2);
+  log('dlat stream alterno ' + idEp + '#' + idx + ': ' + et2 + ' · ' + String(elegido.url || '').slice(0, 140) + ' · mime ' + st.mime); /* v0.3.29: vuelo del URL */
   return st;
 }
 
@@ -2424,7 +2458,7 @@ async function roboDeCargador(idEp, modoSonda) {
             if (mediaG.length) {
               const memoG = { t: Date.now(), media: mediaG.slice(0, 4), subs: (capG && Array.isArray(capG.subtitles)) ? capG.subtitles : [], via: 'geo' };
               try { if (kino.storage && typeof kino.storage.set === 'function') kino.storage.set('djResolv:' + id, memoG); } catch (eTT2) { /* la memoria nunca rompe */ }
-              log('dlat robo ' + id + ': el GEO confesó ' + memoG.media.length + ' enlace(s) por la captura del player de Dailymotion');
+              log('dlat robo ' + id + ': el GEO confesó ' + memoG.media.length + ' enlace(s) por la captura del player de Dailymotion — ' + memoG.media.map(function (m) { return String(m.url || '').slice(0, 110); }).join(' | ')); /* v0.3.29: vuelo */
               return memoG;
             }
             log('dlat robo ' + id + ': el geo-captura del player de Dailymotion no pescó');
