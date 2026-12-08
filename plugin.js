@@ -222,7 +222,23 @@
 // (la ficha abrió, no publicó anclas). (5) dlat: captura 18 s (avisa
 // antes). El reproductor de kdla sigue honesto hasta conocer el enlace.
 
-const VERSION = '0.3.13';
+// v0.3.14 «LA LISTA RENDERIZADA» (7 dic 2026, sondeos del teléfono):
+// (1) KDLA: la lista de capítulos SÍ vive en el HTML de la ficha, pero
+// cada ancla trae póster con srcSet de Next.js (más de 300 letras) y el
+// texto dice «Episodio<!-- --> <!-- -->1» con comentarios de React entre
+// medio — el emparejador <a>…</a> de ventana fija no alcanzaba el cierre
+// y el lector de texto no toleraba los comentarios. Ahora se localiza
+// cada nodo «Episodio/Capítulo N» y se busca HACIA ATRÁS la última ancla
+// con href (ventana 3000), y el ref real va al Registro (base del
+// reproductor de kdla). (2) YANDI: el sitio dejó de servir /series/slug/
+// (115-230k letras con 0 tarjetas). Sin sondeas posibles (en acción el
+// navegador oculto no corre y el fetch pelado da 503), el Inicio, la
+// búsqueda y los episodios de yandi ahora vuelcan el INVENTARIO GENÉRICO
+// de anclas cuando el patrón pesca 0 — el Registro delatará las URLs
+// nuevas. (3) dlat: el play sigue dependiendo del reproductor del sitio
+// (captura agotada, players=0); corre «Sondear el cargador de
+// DoramasLatinoX» y manda el Registro.
+const VERSION = '0.3.14';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -439,6 +455,26 @@ function inventarioDe(html, patron, tope) {
   while ((m = re.exec(t)) !== null && out.length < (tope || 14)) {
     const u = m[1];
     if (vistos[u]) continue;
+    vistos[u] = 1;
+    out.push(u);
+  }
+  return out;
+}
+
+/* v0.3.14: cuando un sitio cambia su estructura, el patrón conocido deja
+ * de pescar. Esto vuelca las primeras anclas distintas, VERBATIM, para
+ * que el Registro delate las URLs nuevas sin sondea (los sondeos corren
+ * en acción, donde el navegador oculto no está permitido y Yandispoiler
+ * da 503 al fetch pelado). */
+function anclasGenericas(html, tope) {
+  const t = String(html || '');
+  const re = /href\s*=\s*["']([^"'#]+)["']/gi;
+  const vistos = {};
+  const out = [];
+  let m;
+  while ((m = re.exec(t)) !== null && out.length < (tope || 14)) {
+    const u = m[1];
+    if (vistos[u] || u.length < 3) continue;
     vistos[u] = 1;
     out.push(u);
   }
@@ -745,38 +781,29 @@ function kdlaEpisodiosDeHtml(t) {
       } catch (eV) { log('kdla episodios: el vuelo __next_f presente (' + trozos.length + ' trozos) pero no parseó: ' + ((eV && eV.message) || eV)); }
     }
   }
-  /* 3) anclas cuyo TEXTO dice Episodio/Capítulo (el navegador renderiza
-   * la ficha: la lista vive como texto/enlaces, no como JSON). */
+  /* 3) la lista RENDERIZADA: cada nodo de texto «Episodio N» o «Capítulo N»
+   * (a veces con comentarios de React entre medio, p. ej.
+   * «Episodio<!-- --> <!-- -->1»). No se empareja <a>…</a> con una ventana
+   * fija: el contenido de cada ancla lleva póster con srcSet de Next.js y
+   * pasa de 300 letras, así que se localiza el TEXTO y se busca HACIA
+   * ATRÁS la última ancla con href que lo envuelve. */
   if (!eps.length) {
     let tempCtx = 1;
-    const reA = /<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]{0,300}?)<\/a>/gi;
-    let ma;
-    while ((ma = reA.exec(html)) !== null && eps.length < 300) {
-      const texto = limpio(ma[2]);
-      const mTemp = /(?:Temporada|Season)\s*(\d+)/i.exec(texto);
-      if (mTemp && !/episodio|cap[íi]tulo/i.test(texto)) { tempCtx = parseInt(mTemp[1], 10) || 1; continue; }
-      const mEp = /(?:Episodio|Cap[íi]tulo)\s*(\d+)/i.exec(texto);
-      if (!mEp) continue;
-      const num = parseInt(mEp[1], 10);
-      const mX = /(\d+)x(\d+)/.exec(ma[1]);
+    const reE = /(?:Temporada|Season)\s*(\d+)|(?:Episodio|Cap[íi]tulo)(?:\s|<!--[\s\S]*?-->)*?(\d+)\s*</g;
+    let me;
+    while ((me = reE.exec(html)) !== null && eps.length < 300) {
+      if (me[1]) { tempCtx = parseInt(me[1], 10) || 1; continue; }
+      const num = parseInt(me[2], 10);
+      const atras = html.slice(Math.max(0, me.index - 3000), me.index);
+      /* la ÚLTIMA ancla abierta antes del texto, sin otra <a> en medio */
+      const mA = /<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>(?:(?!<a\b)[\s\S])*$/i.exec(atras);
+      const href = mA ? mA[1] : '';
+      const mX = /(\d+)x(\d+)/.exec(href);
       const temp = mX ? parseInt(mX[1], 10) : tempCtx;
-      const refId = String(ma[1]).replace(/^https?:\/\/[^/]+/, '').replace(/^\/+|\/+$/g, '').replace(/[^a-z0-9-]/gi, '-') || temp + 'x' + num;
-      empuja(temp, num, refId, texto.slice(0, 120));
+      const refId = href ? (String(href).replace(/^https?:\/\/[^/]+/, '').replace(/^\/+|\/+$/g, '').replace(/[^a-z0-9-]/gi, '-') || temp + 'x' + num) : temp + 'x' + num;
+      empuja(temp, num, refId, 'Episodio ' + num);
     }
-    if (eps.length) log('kdla episodios: ' + eps.length + ' anclas de episodio cosechadas del HTML renderizado');
-  }
-  /* 4) texto pelado del DOM: «Episodio N» como nodo de texto (la ficha
-   * renderizada los muestra aunque sean botones sin ancla). La temporada
-   * viene de los rótulos «Temporada N» vistos hasta el momento. */
-  if (!eps.length) {
-    let tempCtx = 1;
-    const reT = /(?:Temporada|Season)\s*(\d+)|>\s*(?:Episodio|Cap[íi]tulo)\s+(\d+)\s*</gi;
-    let mt;
-    while ((mt = reT.exec(html)) !== null && eps.length < 300) {
-      if (mt[1]) { tempCtx = parseInt(mt[1], 10) || 1; continue; }
-      empuja(tempCtx, parseInt(mt[2], 10), tempCtx + 'x' + mt[2], 'Episodio ' + mt[2]);
-    }
-    if (eps.length) log('kdla episodios: ' + eps.length + ' episodios cosechados del TEXTO renderizado (refs provisionales, sin enlaces aún)');
+    if (eps.length) log('kdla episodios: ' + eps.length + ' episodios cosechados de la lista renderizada (refs: ' + eps.slice(0, 3).map(function (e) { return e.ref; }).join(' | ') + (eps.length > 3 ? '…' : '') + ')');
   }
   return eps;
 }
@@ -985,13 +1012,14 @@ registrarFuente({
     if (rta1 && rta1.ok) {
       const items = tarjetasDe(rta1.text, BASE_YANDI, PATRON_YANDI, 'yandi');
       if (items.length) return items.slice(0, 25);
+      log('yandi buscar: /?s= trajo ' + String(rta1.text).length + ' letras pero 0 tarjetas (' + vocabularioDe(rta1.text) + ') — anclas: ' + anclasGenericas(rta1.text).join(' | ').slice(0, 600));
     }
     /* Respaldo honesto: caminar /series/ y filtrar por título. */
     const rta2 = await traerPagina(BASE_YANDI + '/series/', { timeoutMs: 12000 });
     const todos = rta2 && rta2.ok ? tarjetasDe(rta2.text, BASE_YANDI, PATRON_YANDI, 'yandi') : [];
     const nq = t.toLowerCase();
     const filtrados = todos.filter(function (x) { return (x.title || '').toLowerCase().indexOf(nq) >= 0; });
-    if (!filtrados.length) log('yandi buscar: /?s= y /series/ no trajeron nada para «' + t + '» (¿búsqueda JS? la sondea contará)');
+    if (!filtrados.length) log('yandi buscar: /?s= y /series/ no trajeron nada para «' + t + '» (¿búsqueda JS? la sondea contará)' + (rta2 && rta2.ok ? ' — anclas /series/: ' + anclasGenericas(rta2.text).join(' | ').slice(0, 600) : ''));
     return filtrados.slice(0, 25);
   },
 
@@ -1000,11 +1028,13 @@ registrarFuente({
       (async () => {
         const r = await traerPagina(BASE_YANDI + '/', 10000);
         const items = r && r.ok ? tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 20) : [];
+        if (r && r.ok && !items.length) log('yandi portada: inicio trajo ' + String(r.text).length + ' letras pero 0 tarjetas (' + vocabularioDe(r.text) + ') — anclas: ' + anclasGenericas(r.text).join(' | ').slice(0, 600));
         return items.length ? { id: 'yandi-inicio', title: 'Destacados · Yandispoiler', ref: 'yandi-inicio', items: items } : null;
       })(),
       (async () => {
         const r = await traerPagina(BASE_YANDI + '/series/', 12000);
         const items = r && r.ok ? tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 20) : [];
+        if (r && r.ok && !items.length) log('yandi portada: /series/ trajo ' + String(r.text).length + ' letras pero 0 tarjetas (' + vocabularioDe(r.text) + ') — anclas: ' + anclasGenericas(r.text).join(' | ').slice(0, 600));
         return items.length ? { id: 'yandi-series', title: 'Series · Yandispoiler', ref: 'yandi-series', items: items } : null;
       })()
     ];
@@ -1025,13 +1055,16 @@ registrarFuente({
         throw errorDe('unavailable', 'yandispoiler ' + motivos(r), 'Yandispoiler no respondió. Revisa tu conexión o inténtalo en un rato.');
       }
       const items = tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 60);
+      if (!items.length) log('yandi hoja /series/: ' + String(r.text).length + ' letras, 0 tarjetas (' + vocabularioDe(r.text) + ') — anclas: ' + anclasGenericas(r.text).join(' | ').slice(0, 600));
       const next = items.length >= 40 ? String(pag + 1) : null;
       return { items: items, next: next };
     }
     if (pag > 1) return { items: [], next: null };
     const r = await traerPagina(BASE_YANDI + '/', 10000);
     if (!r || !r.ok) throw errorDe('unavailable', 'yandispoiler ' + motivos(r), 'Yandispoiler no respondió.');
-    return { items: tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 60), next: null };
+    const items0 = tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 60);
+    if (!items0.length) log('yandi hoja inicio: ' + String(r.text).length + ' letras, 0 tarjetas (' + vocabularioDe(r.text) + ') — anclas: ' + anclasGenericas(r.text).join(' | ').slice(0, 600));
+    return { items: items0, next: null };
   },
 
   async detalle(slug) {
@@ -1054,7 +1087,10 @@ registrarFuente({
     if (!eps.length) {
       eps = await episodiosYandiCosecha(r1, slug);
     }
-    if (!eps.length) throw errorDe('unavailable', 'yandi episodios cerrados', 'Yandispoiler abrió la ficha pero no publicó anclas de episodios (cambió su estructura). Corre la sondea de Yandispoiler (ahora vuelca las menciones de «Episodio») y prueba este título en DoramasLatinoX.');
+    if (!eps.length) {
+      log('yandi episodios ' + slug + ': sin cosecha (ficha ' + (r1 && r1.text ? String(r1.text).length : 0) + ' letras) — anclas de la ficha: ' + (r1 && r1.text ? anclasGenericas(r1.text).join(' | ').slice(0, 600) : 'sin ficha'));
+      throw errorDe('unavailable', 'yandi episodios cerrados', 'Yandispoiler abrió la ficha pero no publicó anclas de episodios (cambió su estructura). Corre la sondea de Yandispoiler (ahora vuelca las menciones de «Episodio») y prueba este título en DoramasLatinoX.');
+    }
     return eps;
   },
 
