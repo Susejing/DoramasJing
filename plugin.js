@@ -263,6 +263,15 @@
 // con el navegador oculto (en resolve SÍ corre), cosecha el HTML
 // RENDERIZADO y lo pasa por el mismo juez (media directa → Stream;
 // iframes → captura con autoplay).
+// v0.3.18 «EL VUELO DELATO» (8 dic 2026, log 21:00-21:03): el waitFor
+// de la 0.3.17 corrió 15 s y NUNCA casó (el select sigue pelado incluso
+// renderizado) — o JS pinta options con IDs (no URLs) o exige un toque.
+// Cura kdla: la espera ahora casa CUALQUIER <option> con value real
+// (≥2 letras, no placeholder «?») y las menciones del error incluyen el
+// vuelo __next_f (servidor|server|source|embed|api/) para delatar qué
+// arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
+// play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
+// las largas; el navegador SÍ trajo la home: 254180 letras).
 // v0.3.17 «LA ESPERA ACTIVA» (7 dic 2026, log 20:47-20:51): el tercer
 // peldaño corrió PERO el navegador sin espera devolvió la misma página
 // pelada del fetch (78k ≈ 78k, media=0) y el select solo trae
@@ -277,7 +286,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.17';
+const VERSION = '0.3.18';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -1045,7 +1054,7 @@ registrarFuente({
     const g = mediosGenericosDeHtml(html, true);
     log('kdla play ' + caminoUsado + ': página ' + html.length + ' letras, media=' + g.media.length + ', iframes=' + g.iframes.length + (opciones.length ? ' · servidores: ' + opciones.join(' | ').slice(0, 280) : ' · sin <select>'));
     if (!g.media.length && !g.iframes.length) {
-      log('kdla play menciones: ' + mencionesDeClaves(html, 'servidores disponibles|m3u8|\\.mp4|<iframe|<select|<option', 5, 220).join(' ;; ').slice(0, 600));
+      log('kdla play menciones: ' + mencionesDeClaves(html, 'servidor|server|source|embed|iframe|api/', 5, 220).join(' ;; ').slice(0, 600));
     }
     /* v0.3.16: un solo juez para dos cosechas (fetch y navegador) */
     const intentar = async function (gF, via) {
@@ -1079,13 +1088,15 @@ registrarFuente({
      * disponible...») y el navegador sin espera devolvía la misma página
      * pelada del fetch (78k ≈ 78k, media=0): los servidores los PINTA
      * JS después. docs browser.md #page: `waitFor` es una regex contra
-     * el HTML de la página — la lectura sigue hasta que case. Esperamos
-     * una <option> con URL real, un .m3u8/.mp4 o un <iframe> de player
+     * el HTML de la página — la lectura sigue hasta que case. La
+     * v0.3.18 amplía: CUALQUIER <option> con value real (≥2 letras, sin
+     * contar el placeholder «?» — si JS pinta IDs de servidor, el
+     * dump delata), un .m3u8/.mp4 o un <iframe> de player
      * (el beacon de Cloudflare ya no cuenta: descarta lo bota). Si
      * waitFor nunca casa es `timeout` y probamos sin espera (sin
      * reintentar en bucle: docs). */
     if (!st && kino.browser && typeof kino.browser.page === 'function') {
-      const ESPERA_SERVIDORES = /value\s*=\s*["']https?:|\.m3u8|\.mp4|<iframe[^>]{0,200}src\s*=\s*["']https?:/i;
+      const ESPERA_SERVIDORES = /<option[^>]{0,150}?value\s*=\s*["'](?!["'\?])[^"']{2,}["']|value\s*=\s*["']https?:|\.m3u8|\.mp4|<iframe[^>]{0,200}src\s*=\s*["']https?:/i;
       const leerRenderizada = async function (conEspera) {
         const opcionesP = conEspera ? { timeoutMs: 15000, waitFor: ESPERA_SERVIDORES } : { timeoutMs: 12000 };
         return conNavegadorOculto(() => kino.browser.page(BASE_KDLA + '/' + caminoUsado, opcionesP));
@@ -1217,7 +1228,7 @@ registrarFuente({
     if (rta1 && rta1.ok) {
       const items = tarjetasDe(rta1.text, BASE_YANDI, PATRON_YANDI, 'yandi');
       if (items.length) return items.slice(0, 25);
-      { const ag = anclasGenericas(rta1.text); guardaDiagYandi(String(rta1.text).length, vocabularioDe(rta1.text), ag); log('yandi buscar: /?s= trajo ' + String(rta1.text).length + ' letras pero 0 tarjetas (' + vocabularioDe(rta1.text) + ') — anclas: ' + ag.join(' | ').slice(0, 600)); }
+      { const ag = anclasGenericas(rta1.text); guardaDiagYandi(String(rta1.text).length, vocabularioDe(rta1.text), ag); log('yandi buscar: ' + String(rta1.text).length + ' letras, 0 tarjetas, anclas: ' + ag.slice(0, 2).join(' | ').slice(0, 130)); }
     }
     /* Respaldo honesto: caminar /series/ y filtrar por título. */
     const rta2 = await traerPagina(BASE_YANDI + '/series/', { timeoutMs: 12000 });
@@ -1233,13 +1244,13 @@ registrarFuente({
       (async () => {
         const r = await traerPagina(BASE_YANDI + '/', 10000);
         const items = r && r.ok ? tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 20) : [];
-        if (r && r.ok && !items.length) { const ag = anclasGenericas(r.text); guardaDiagYandi(String(r.text).length, vocabularioDe(r.text), ag); log('yandi portada: inicio trajo ' + String(r.text).length + ' letras pero 0 tarjetas (' + vocabularioDe(r.text) + ') — anclas: ' + ag.join(' | ').slice(0, 600)); }
+        if (r && r.ok && !items.length) { const ag = anclasGenericas(r.text); guardaDiagYandi(String(r.text).length, vocabularioDe(r.text), ag); log('yandi portada: ' + String(r.text).length + ' letras, 0 tarjetas, anclas: ' + ag.slice(0, 2).join(' | ').slice(0, 130)); }
         return items.length ? { id: 'yandi-inicio', title: 'Destacados · Yandispoiler', ref: 'yandi-inicio', items: items } : null;
       })(),
       (async () => {
         const r = await traerPagina(BASE_YANDI + '/series/', 12000);
         const items = r && r.ok ? tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 20) : [];
-        if (r && r.ok && !items.length) { const ag = anclasGenericas(r.text); guardaDiagYandi(String(r.text).length, vocabularioDe(r.text), ag); log('yandi portada: /series/ trajo ' + String(r.text).length + ' letras pero 0 tarjetas (' + vocabularioDe(r.text) + ') — anclas: ' + ag.join(' | ').slice(0, 600)); }
+        if (r && r.ok && !items.length) { const ag = anclasGenericas(r.text); guardaDiagYandi(String(r.text).length, vocabularioDe(r.text), ag); log('yandi portada /series/: ' + String(r.text).length + ' letras, 0 tarjetas, anclas: ' + ag.slice(0, 2).join(' | ').slice(0, 130)); }
         return items.length ? { id: 'yandi-series', title: 'Series · Yandispoiler', ref: 'yandi-series', items: items } : null;
       })()
     ];
@@ -2118,6 +2129,7 @@ async function roboDeCargador(idEp, modoSonda) {
     }
   }
   if (modoSonda) log('sonda cargador dlat: ninguna combinación entregó media (' + poses.join(' | ') + ')');
+  else log('dlat mensajero ' + id + ': el ajax (' + poses.length + ' combos) terminó sin media ni embed');
   return null;
 }
 
