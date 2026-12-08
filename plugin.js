@@ -263,7 +263,21 @@
 // con el navegador oculto (en resolve SÍ corre), cosecha el HTML
 // RENDERIZADO y lo pasa por el mismo juez (media directa → Stream;
 // iframes → captura con autoplay).
-const VERSION = '0.3.16';
+// v0.3.17 «LA ESPERA ACTIVA» (7 dic 2026, log 20:47-20:51): el tercer
+// peldaño corrió PERO el navegador sin espera devolvió la misma página
+// pelada del fetch (78k ≈ 78k, media=0) y el select solo trae
+// placeholders («Selecciona un servidor disponible...») — los
+// servidores los PINTA JS después. Cura (docs browser.md #page): page
+// con `waitFor` (regex contra el HTML: <option> con URL real,
+// .m3u8/.mp4 o <iframe> de player; si nunca casa es `timeout` y se
+// prueba sin espera); el dump de <option> ahora también sale del HTML
+// renderizado. Además: (1) descarta el beacon
+// static.cloudflareinsights.com (era el ÚNICO «iframe» cosechado y su
+// captura siempre cae en host not allowed); (2) el modo `profundo`
+// también caza value="https://..." (los <option> que JS pinte); (3) el
+// mensajero dlat ya no es mudo en play (postid + veredicto de la
+// taquilla al Registro).
+const VERSION = '0.3.17';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -515,7 +529,7 @@ function mediosGenericosDeHtml(html, profundo) {
   const media = [];
   const vistos = {};
   const iframes = [];
-  const descarta = /googlesyndication|doubleclick|adservice|\/ads?\.|facebook|twitter|x\.com|instagram|tiktok|youtube\.com\/embed|\.(?:jpe?g|png|webp|avif|svg|ico|css)\b|image\.tmdb\.org/i;
+  const descarta = /googlesyndication|doubleclick|adservice|\/ads?\.|facebook|twitter|x\.com|instagram|tiktok|youtube\.com\/embed|\.(?:jpe?g|png|webp|avif|svg|ico|css)\b|image\.tmdb\.org|cloudflareinsights|googletagmanager|google-analytics|challenges\.cloudflare/i;
   const empujaI = function (u) {
     if (!u || !/^https?:/i.test(u) || vistos[u]) return;
     if (descarta.test(u)) return;
@@ -534,7 +548,7 @@ function mediosGenericosDeHtml(html, profundo) {
   const reI = /<iframe\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi;
   while ((m = reI.exec(t)) !== null && iframes.length < 8) empujaI(m[1]);
   if (profundo) {
-    const reJ = /(?:url|src|link|server|stream)\s*[=:]\s*["'](https?:\/\/[^"']{8,300})["']/gi;
+    const reJ = /(?:url|src|link|server|stream|value)\s*[=:]\s*["'](https?:\/\/[^"']{8,300})["']/gi;
     while ((m = reJ.exec(t)) !== null && iframes.length < 8) empujaI(m[1]);
   }
   return { media: media, iframes: iframes };
@@ -1059,22 +1073,40 @@ registrarFuente({
       return null;
     };
     let st = await intentar(g, 'html');
-    /* v0.3.16: tercer peldaño — el HTML RENDERIZADO por el navegador
-     * oculto (en resolve el navegador SÍ corre; el player se arma con
-     * JS, el fetch trae el esqueleto sin él). */
+    /* v0.3.17: tercer peldaño — el HTML RENDERIZADO por el navegador
+     * oculto (en resolve el navegador SÍ corre). La 0.3.16 probó que el
+     * select SSR trae SOLO placeholders («Selecciona un servidor
+     * disponible...») y el navegador sin espera devolvía la misma página
+     * pelada del fetch (78k ≈ 78k, media=0): los servidores los PINTA
+     * JS después. docs browser.md #page: `waitFor` es una regex contra
+     * el HTML de la página — la lectura sigue hasta que case. Esperamos
+     * una <option> con URL real, un .m3u8/.mp4 o un <iframe> de player
+     * (el beacon de Cloudflare ya no cuenta: descarta lo bota). Si
+     * waitFor nunca casa es `timeout` y probamos sin espera (sin
+     * reintentar en bucle: docs). */
     if (!st && kino.browser && typeof kino.browser.page === 'function') {
-      try {
-        const pR = await conNavegadorOculto(() => kino.browser.page(BASE_KDLA + '/' + caminoUsado, { timeoutMs: 12000 }));
-        const htmlR = pR && pR.html ? String(pR.html) : '';
-        if (htmlR.length > 500) {
-          const gR = mediosGenericosDeHtml(htmlR, true);
-          log('kdla play: el navegador renderizó ' + htmlR.length + ' letras, media=' + gR.media.length + ', iframes=' + gR.iframes.length + (gR.iframes.length ? ' → ' + gR.iframes.join(' | ').slice(0, 250) : ''));
-          st = await intentar(gR, 'render');
-        } else {
-          log('kdla play: el navegador no trajo página buena (' + htmlR.length + ' letras)');
+      const ESPERA_SERVIDORES = /value\s*=\s*["']https?:|\.m3u8|\.mp4|<iframe[^>]{0,200}src\s*=\s*["']https?:/i;
+      const leerRenderizada = async function (conEspera) {
+        const opcionesP = conEspera ? { timeoutMs: 15000, waitFor: ESPERA_SERVIDORES } : { timeoutMs: 12000 };
+        return conNavegadorOculto(() => kino.browser.page(BASE_KDLA + '/' + caminoUsado, opcionesP));
+      };
+      for (const conEspera of [true, false]) {
+        try {
+          const pR = await leerRenderizada(conEspera);
+          const htmlR = pR && pR.html ? String(pR.html) : '';
+          if (htmlR.length > 500) {
+            const opcionesR = [];
+            { const reOR = /<option\b[^>]*value\s*=\s*["']([^"']*)["'][^>]*>([\s\S]{0,80}?)<\/option>/gi; let mOR; while ((mOR = reOR.exec(htmlR)) !== null && opcionesR.length < 10) opcionesR.push((mOR[1] || '?') + ' · ' + limpio(mOR[2])); }
+            const gR = mediosGenericosDeHtml(htmlR, true);
+            log('kdla play: el navegador renderizó (' + (conEspera ? 'con espera' : 'sin espera') + ') ' + htmlR.length + ' letras, media=' + gR.media.length + ', iframes=' + gR.iframes.length + (opcionesR.length ? ' · servidores: ' + opcionesR.join(' | ').slice(0, 260) : ' · sin <option>') + (gR.iframes.length ? ' → ' + gR.iframes.join(' | ').slice(0, 180) : ''));
+            st = await intentar(gR, 'render');
+            if (st) break;
+          } else {
+            log('kdla play: el navegador no trajo página buena (' + (conEspera ? 'con espera, ' : 'sin espera, ') + htmlR.length + ' letras)');
+          }
+        } catch (eN) {
+          log('kdla play: el navegador no pudo (' + (conEspera ? 'con espera' : 'sin espera') + '): ' + ((eN && eN.code) || (eN && eN.message) || eN));
         }
-      } catch (eN) {
-        log('kdla play: el navegador no pudo: ' + ((eN && eN.code) || (eN && eN.message) || eN));
       }
     }
     if (st) return st;
@@ -1925,6 +1957,9 @@ async function roboDeCargador(idEp, modoSonda) {
     if (modoSonda) log('sonda cargador dlat: la página del episodio falló: ' + ((eP && eP.message) || eP));
     return null;
   }
+  /* v0.3.17: en play el mensajero era MUDO (el Registro de la 0.3.16
+   * no dijo si la taquilla corrió) — una línea que confiese qué vio. */
+  if (!modoSonda) log('dlat mensajero ' + id + ': página ' + html.length + ' letras, postid=' + (pidDePagina(html) || 'NINGUNO'));
   const pid = pidDePagina(html);
   if (modoSonda) {
     /* v0.3.8: la sondea ya NO recorta los scripts (la v1 dejó el cargador
@@ -2028,6 +2063,8 @@ async function roboDeCargador(idEp, modoSonda) {
       }
     }
   }
+  /* v0.3.17: la taquilla calla en play — el veredicto al Registro. */
+  if (!modoSonda) log('dlat mensajero ' + id + ': la taquilla (dooplayer fuentes 1-2) no confesó embed — probando el ajax');
   const numePad = (nume.length < 2 ? '0' + nume : nume);
   const combos = [
     { post: pid, nume: nume, sece: sece },
