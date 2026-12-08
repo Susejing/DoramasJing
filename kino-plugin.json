@@ -1,14 +1,16 @@
 {
   "id": "doramasjing",
   "name": "DoramasJing",
-  "version": "0.3.33",
+  "version": "0.3.34",
   "apiVersion": 20,
   "entry": "plugin.js",
-  "description": "Doramas en latino y subtitulado: búsqueda, Inicio, catálogo, fichas, episodios y reproductor en tres fuentes (Kdramas.lat, Yandispoiler y DoramasLatinoX). La 0.3.33 da veredicto honesto cuando los servidores solo ofrecen anuncios, prueba el manifiesto sin af y retira el gemelo que quemaba el presupuesto. El sello de Susejing.",
+  "description": "Doramas en latino y subtitulado: búsqueda, Inicio, catálogo, fichas, episodios y reproductor. La 0.3.34 estrena DoramasYT (doblados al latino). La 0.3.33 da veredicto honesto cuando los servidores solo ofrecen anuncios. El sello de Susejing.",
   "author": "Susejing",
   "homepage": "https://github.com/Susejing/DoramasJing",
   "visualBrowser": true,
   "hosts": [
+    "doramasyt.com",
+    "www.doramasyt.com",
     "kdramas.lat",
     "www.kdramas.lat",
     "yandispoiler.net",

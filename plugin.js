@@ -272,6 +272,23 @@
 // arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
 // play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
 // las largas; el navegador SÍ trajo la home: 254180 letras).
+// v0.3.34 «LA FUENTE LATINA» (8 dic 2026): ENTRA DoramasYT (id 'dyt') —
+// pedida por la persona: doramas DOBLADOS al latino con catálogo completo
+// (Bajo el poder, Amor inolvidable, Jardín secreto, Mi destino es amarte,
+// Goblin, Miénteme, Mi novia es un gumiho, Cinderella Again…). Sondeada EN
+// VIVO desde el escritorio (open_url SÍ entra): portada con capítulos
+// «Latino» a la vista, búsqueda EN SERVIDOR /buscar?q= (Goblin ×2 Latino,
+// Secret Garden Latino, Descendientes del Sol Latino, Secretaria Kim
+// Latino), fichas /dorama/<slug> y capítulos /ver/<slug>-<N> (verificado
+// /ver/secret-garden-latino-1). Fuente completa: buscar/portada/hoja/
+// detalle/episodios/resolver con la escalera kdla (media directa →
+// kino.fetch del iframe → captura con autoplay). hosts +=
+// doramasyt.com/www (Kino pide re-aprobar una vez). El HTML crudo del
+// /ver/ aún no se ha visto desde el teléfono: cada peldaño deja
+// diagnóstico en el Registro (dyt resolver: … letras, media=, iframes=…)
+// y los hosts de los players ajenos se aprobarán en la siguiente ronda
+// según lo que el log delate. ojo: «Mi novia es un gumiho» y «Cinderella
+// Again» existen pero SIN marca Latino en el título (podrían ser sub).
 // v0.3.33 «EL VEREDICTO HONESTO» (8 dic 2026, log 14:24-14:31, ¡UN GOL
 // GRANDE! It's Okay to Not Be Okay 96462 corrió a 1280x720 HLS, ttff
 // 1.5 s): (1) EL GEMELO SE RETIRA de la cola de vidsrc.me — dos muertes
@@ -505,7 +522,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.33';
+const VERSION = '0.3.34';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -1079,7 +1096,7 @@ function valijaSlug(slug) {
 }
 
 function prefijoNombre(p) {
-  return p === 'kdla' ? 'Kdramas.lat' : p === 'yandi' ? 'Yandispoiler' : 'DoramasLatinoX';
+  return p === 'kdla' ? 'Kdramas.lat' : p === 'yandi' ? 'Yandispoiler' : p === 'dyt' ? 'DoramasYT' : 'DoramasLatinoX';
 }
 
 /* v0.1.1 (huella kdla): los pósters viajan como URL absoluta jpg/webp más
@@ -2206,6 +2223,147 @@ registrarFuente({
       return streamDeCaptura(id, cap, false);
     }
     throw errorDe('unavailable', 'resolver dlat sin video', 'El servidor de este episodio usa JavaScript que la captura no pescó esta vez. Reintenta (a la segunda suelen asomarse los enlaces) o mira el título en otra fuente.');
+  }
+});
+
+/* v0.3.34 «LA FUENTE LATINA»: entra DoramasYT (id 'dyt', BASE_DYT
+ * https://www.doramasyt.com) — sondeada EN VIVO el 8 dic 2026: la portada
+ * lista capítulos «Latino» a la vista (Secretaria Kim Latino), la búsqueda
+ * EN SERVIDOR /buscar?q= responde (Goblin ×2 Latino, Secret Garden Latino,
+ * Descendientes del Sol Latino, Cinderella Again…), fichas /dorama/<slug>
+ * y capítulos /ver/<slug>-<N>. El HTML crudo todavía no se ha visto desde
+ * el teléfono: cada peldaño deja diagnóstico en el Registro y si algo no
+ * pesca, el log delata la estructura exacta. */
+const BASE_DYT = 'https://www.doramasyt.com';
+const PATRON_DYT = '(?:https?:\\/\\/[a-z0-9.-]+\\/?)?(?:\\/)?dorama\\/[a-z0-9-]+\\/?';
+
+registrarFuente({
+  id: 'dyt',
+  etiqueta: 'DoramasYT (Latino)',
+
+  async buscar(q) {
+    const t = String(q || '').trim();
+    if (!t) return [];
+    const r = await traerPagina(BASE_DYT + '/buscar?q=' + encodeURIComponent(t), 10000);
+    const items = r && r.ok ? tarjetasDe(r.text, BASE_DYT, PATRON_DYT, 'dyt') : [];
+    if (!items.length) log('dyt buscar: /buscar no confesó tarjetas para «' + t + '» (' + motivoDeR(r) + ') — inventario: ' + inventarioDe(r && r.text, PATRON_DYT).join(' | ').slice(0, 400));
+    return items.slice(0, 25);
+  },
+
+  async portada() {
+    const r = await traerPagina(BASE_DYT + '/', 9000);
+    if (!r || !r.ok) { log('dyt portada: no-ok (' + motivoDeR(r) + ')'); return []; }
+    const items = tarjetasDe(r.text, BASE_DYT, PATRON_DYT, 'dyt').slice(0, 24);
+    if (!items.length) log('dyt portada: SIN tarjetas — ' + vocabularioDe(r.text) + ' — inventario: ' + inventarioDe(r.text, PATRON_DYT).join(' | ').slice(0, 500));
+    return items.length ? [{ id: 'dyt-inicio', title: 'Lo último · DoramasYT', ref: 'dyt-inicio', items: items }] : [];
+  },
+
+  async hoja(ref, cursor) {
+    if (ref !== 'dyt-inicio') return null;
+    const pag = parseInt(String(cursor || '1'), 10) || 1;
+    if (pag > 1) return { items: [], next: null };
+    const r = await traerPagina(BASE_DYT + '/', 12000);
+    if (!r || !r.ok) throw errorDe('unavailable', 'doramasyt ' + motivos(r), 'DoramasYT no respondió. Revisa tu conexión o inténtalo en un rato.');
+    const items = tarjetasDe(r.text, BASE_DYT, PATRON_DYT, 'dyt').slice(0, 60);
+    return { items: items, next: null };
+  },
+
+  async detalle(slug) {
+    const r = await traerPagina(BASE_DYT + '/dorama/' + slug, 12000);
+    if (!r || !r.ok || !r.text) {
+      log('dyt detalle: /dorama/' + slug + ' no confesó (' + motivoDeR(r) + ')');
+      return null;
+    }
+    return infoDePaginaSerie(r.text, slug, 'DoramasYT', BASE_DYT);
+  },
+
+  async episodios(slug) {
+    /* La ficha lista los capítulos como anclas /ver/<slug>-<N> (verificado
+     * en vivo: /ver/secret-garden-latino-1 existe). Cosecha + plan B con
+     * slugs vecinos que compartan raíz + diagnóstico honesto. */
+    const r = await traerPagina(BASE_DYT + '/dorama/' + slug, 12000);
+    const t = r && r.ok ? String(r.text) : '';
+    const eps = [];
+    const vistos = {};
+    if (t) {
+      const esc = String(slug).replace(/[^a-z0-9-]/g, '');
+      const re = new RegExp('href\\s*=\\s*["\'](?:https?:\\/\\/[a-z0-9.-]+)?\\/ver\\/(' + esc + ')-(\\d+)["\']', 'gi');
+      let m;
+      while ((m = re.exec(t)) !== null) {
+        const n = parseInt(m[2], 10);
+        if (!vistos[n]) { vistos[n] = 1; eps.push({ season: 1, number: n, ref: 'dyt:/ver/' + esc + '-' + n, title: 'Episodio ' + n }); }
+      }
+      if (!eps.length) {
+        /* plan B: anclas /ver/ de slugs que compartan raíz con el pedido */
+        const raiz = esc.slice(0, Math.min(esc.length, 10));
+        const re2 = /href\s*=\s*["'](?:https?:\/\/[a-z0-9.-]+)?\/ver\/([a-z0-9-]+)-(\d+)["']/gi;
+        const vecinos = {};
+        while ((m = re2.exec(t)) !== null) {
+          if (!raiz || String(m[1]).indexOf(raiz) !== 0) continue;
+          const n = parseInt(m[2], 10);
+          if (!vecinos[m[1]]) vecinos[m[1]] = 0;
+          vecinos[m[1]]++;
+          if (!vistos[m[1] + '-' + n]) { vistos[m[1] + '-' + n] = 1; eps.push({ season: 1, number: n, ref: 'dyt:/ver/' + m[1] + '-' + n, title: 'Episodio ' + n }); }
+        }
+        if (eps.length) log('dyt episodios ' + slug + ': el plan B confesó ' + eps.length + ' capítulos bajo slugs vecinos (' + Object.keys(vecinos).join(', ').slice(0, 120) + ')');
+      }
+      log('dyt episodios ' + slug + ': ' + eps.length + ' capítulos (anclas /ver/ ' + ((t.match(/\/ver\//g) || []).length) + ', ficha ' + t.length + ' letras)');
+    } else log('dyt episodios ' + slug + ': la ficha no confesó (' + motivoDeR(r) + ')');
+    if (!eps.length) throw errorDe('unavailable', 'dyt episodios sin patrón aún', 'DoramasYT no entregó el listado de capítulos. Prueba este título en las otras fuentes o reintenta en un rato.');
+    eps.sort(function (a, b) { return a.number - b.number; });
+    return eps;
+  },
+
+  async resolver(ref) {
+    /* El ref es el camino del capítulo (dyt:/ver/<slug>-<N>). La página
+     * trae players (iframes) o media directa: media → Stream; iframe →
+     * kino.fetch barato (si su página confiesa media) → captura del
+     * navegador con autoplay (escuela kdla); nada → diagnóstico honesto. */
+    const bruto = String(ref || '').replace(/^dyt:/, '').replace(/^\/+|\/+$/g, '');
+    const mV = /^ver\/([a-z0-9-]+)-(\d+)$/i.exec(bruto);
+    if (!mV) throw errorDe('not_found', 'ref dyt inválida', 'Ese capítulo ya no es válido. Vuelve a abrir la ficha.');
+    const urlEp = BASE_DYT + '/ver/' + mV[1] + '-' + mV[2];
+    const r = await traerPagina(urlEp, 12000);
+    const t = r && r.ok ? String(r.text) : '';
+    const g = t ? mediosGenericosDeHtml(t, true) : { media: [], iframes: [] };
+    log('dyt resolver ' + mV[1] + '-' + mV[2] + ': página ' + t.length + ' letras, media=' + g.media.length + ', iframes=' + g.iframes.length + (g.iframes.length ? ' · ' + g.iframes.slice(0, 3).map(function (u) { return String(u).replace(/^https?:\/\//, '').slice(0, 40); }).join(' | ') : ''));
+    if (g.media.length) {
+      const m1 = g.media[0];
+      return { url: m1.url, mime: mimeDe(m1.url, m1.mime), label: 'DoramasYT · directo', headers: { Referer: BASE_DYT + '/' } };
+    }
+    const iframes = (g.iframes || []).slice(0, 3);
+    for (const u of iframes) {
+      try {
+        const rE = await kino.fetch(u, { timeoutMs: 10000, headers: { Referer: BASE_DYT + '/' } });
+        const tE = rE && rE.ok && rE.text ? String(rE.text) : '';
+        if (tE) {
+          const gE = mediosGenericosDeHtml(tE, true);
+          if (gE.media.length) {
+            log('dyt resolver: ' + String(u).replace(/^https?:\/\//, '').slice(0, 40) + ' confesó media directa: ' + String(gE.media[0].url).slice(0, 90));
+            return { url: gE.media[0].url, mime: mimeDe(gE.media[0].url, gE.media[0].mime), label: 'DoramasYT · ' + String(u).replace(/^https?:\/\//, '').split('/')[0].slice(0, 24), headers: { Referer: String(u) } };
+          }
+        }
+      } catch (eE) { log('dyt resolver: el fetch del iframe no pudo (' + ((eE && eE.code) || (eE && eE.message) || eE) + ')'); }
+    }
+    if (iframes.length && kino.browser && typeof kino.browser.capture === 'function' && !navegadorOcupado()) {
+      for (const u of iframes.slice(0, 2)) {
+        try {
+          const cap = await conNavegadorOculto(function () { return kino.browser.capture(u, { timeoutMs: 20000, autoplay: true }); });
+          const ms = cap && Array.isArray(cap.media) ? cap.media : [];
+          const limpios = ms.filter(function (m) { return m && m.url && !esAnuncio(m.url); });
+          const m1 = limpios.find(function (m) { return /m3u8/.test(String(m.url)); }) || limpios[0];
+          if (m1) {
+            log('dyt resolver: la captura de ' + String(u).replace(/^https?:\/\//, '').slice(0, 40) + ' confesó ' + limpios.length + ' enlace(s) (elegido: ' + String(m1.url).slice(0, 90) + ')');
+            const st = { url: m1.url, mime: mimeDe(m1.url, m1.mime), label: 'DoramasYT · ' + String(u).replace(/^https?:\/\//, '').split('/')[0].slice(0, 24) };
+            st.headers = m1.headers && Object.keys(m1.headers).length ? Object.assign({}, m1.headers) : { Referer: String(u) };
+            if (cap && Array.isArray(cap.subtitles) && cap.subtitles.length) st.subtitles = cap.subtitles;
+            return st;
+          }
+          log('dyt resolver: la captura de ' + String(u).replace(/^https?:\/\//, '').slice(0, 40) + ' no confesó media limpia (' + ms.length + ' crudos)');
+        } catch (eC) { log('dyt resolver: la captura no pudo (' + ((eC && eC.code) || (eC && eC.message) || eC) + ')'); }
+      }
+    }
+    throw errorDe('unavailable', 'dyt resolver sin video', 'DoramasYT no entregó reproductores esta vez. Reintenta o mira el título en las otras fuentes.');
   }
 });
 
