@@ -1,10 +1,10 @@
 {
   "id": "doramasjing",
   "name": "DoramasJing",
-  "version": "0.3.31",
+  "version": "0.3.32",
   "apiVersion": 20,
   "entry": "plugin.js",
-  "description": "Doramas en latino y subtitulado: búsqueda, Inicio, catálogo, fichas, episodios y reproductor en tres fuentes (Kdramas.lat, Yandispoiler y DoramasLatinoX). La 0.3.31 pone un juez que prueba el manifiesto de Dailymotion antes de viajar y añade el gemelo vidsrc.xyz para la lotería de VidSrc. El sello de Susejing.",
+  "description": "Doramas en latino y subtitulado: búsqueda, Inicio, catálogo, fichas, episodios y reproductor en tres fuentes (Kdramas.lat, Yandispoiler y DoramasLatinoX). La 0.3.32 prueba el manifiesto pelado de Dailymotion, lleva el gemelo VidSrc por el puente de Google y filtra el eco propio de Streamtape. El sello de Susejing.",
   "author": "Susejing",
   "homepage": "https://github.com/Susejing/DoramasJing",
   "visualBrowser": true,

@@ -272,6 +272,26 @@
 // arma el JS. Dlat: el veredicto del ajax (N combos) al Registro en
 // play. Yandi: las líneas de anclas ahora CORTAS (el Registro pierde
 // las largas; el navegador SÍ trajo la home: 254180 letras).
+// v0.3.32 «EL PELADO Y EL PUENTE» (8 dic 2026, log 11:36-11:47, ¡UN GOLE!
+// Belleza verdadera 112888 corrió por ghbrisk master.m3u8, outcome=ok
+// 852x480): (1) EL JUEZ DELATÓ LA CAUSA DE DLAT: el m3u8 «real» ?af= NO
+// es video — contesta un VMAP de anuncios (XML <vmap:VMAP>, 4630 letras;
+// el trampa ?error= da 200 con 0 letras). CURA «EL PELADO»: si el
+// candidato dailymotion CON query falla, el juez prueba el path PELADO
+// (sin ?af=&vv=&mm=) — si contesta #EXTM3U, viaja él (y el Registro
+// confiesa «el juez probó el PELADO … → HLS VÁLIDO / NO es HLS»). (2) EL
+// GEMELO PELADO MURIÓ: el teléfono no puede resolver vidsrc.xyz
+// («points to a private address», log 11:40:54; toast «no se encontró el
+// sitio vidsrc.xyz» en Beso dinamita/Goblin/Novio a la carta/Encantado de
+// no conocerte). CURA: el gemelo viaja POR EL PUENTE de Google
+// (vidsrc-xyz.translate.goog, host *.translate.goog ya aprobado). (3) EL
+// ECO PROPIO: streamtape confesó como «media» su PROPIA página de embed
+// (placeholder que apunta al embed, log 11:43:58) → viajó al player →
+// http 404 («El servidor del video respondió con un error», It's Okay to
+// Not Be Okay 96462). CURA: si el elegido comparte origen Y camino con el
+// embed, es un eco — se descarta y se sigue con el siguiente servidor.
+// (4) Notas: 229891/otras con left_early repiten (cerrar el play antes de
+// ~20 s mata el contexto → not_allowed en cascada, ruido, no es bug).
 // v0.3.31 «EL JUEZ DEL MANIFIESTO DLAT» (8 dic 2026, log 10:20-10:26): el
 // trampa de la 0.3.30 FUNCIONÓ (el m3u8 real ?af=… viajó completo) y AUN
 // ASÍ parsing_manifest_malformed x5 en urgencias 1x11 — el manifiesto
@@ -464,7 +484,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.31';
+const VERSION = '0.3.32';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -596,10 +616,27 @@ async function streamDeCaptura(id, cap, desdeMemoria) {
       const tC = rC && typeof rC.text === 'function' ? await rC.text() : String((rC && rC.text) || '');
       const sC = String(tC);
       const esLista = /^\s*#EXTM3U/.test(sC.slice(0, 200));
-      vueloC = (rC && rC.status) + ', ' + sC.length + ' letras, ' + (esLista ? 'HLS VÁLIDO' : 'NO es HLS → ' + sC.slice(0, 100).replace(/\s+/g, ' '));
+      const esVmap = /<vmap:VMAP|vmap:/i.test(sC.slice(0, 500));
+      vueloC = (rC && rC.status) + ', ' + sC.length + ' letras, ' + (esLista ? 'HLS VÁLIDO' : (esVmap ? 'VMAP de anuncios (no es video) → ' : 'NO es HLS → ') + sC.slice(0, 100).replace(/\s+/g, ' '));
       if (!esLista) okC = false;
     } catch (eC) { vueloC = 'el fetch no pudo (' + ((eC && eC.code) || (eC && eC.message) || eC) + ') — sin veredicto'; }
     log('dlat stream ' + id + ': el juez probó ' + String(mC.url).replace(/^https?:\/\//, '').slice(0, 90) + ' → ' + vueloC);
+    /* v0.3.32 «EL PELADO»: el juez delató la causa (log 11:45) — el m3u8
+     * con ?af= NO contesta video: contesta un VMAP de anuncios (XML vmap,
+     * 4630 letras). Jugada nueva: si el candidato falla y es dailymotion
+     * CON query, se prueba el path PELADO (sin ?af=&vv=&mm=) — el
+     * manifiesto real quizá vive sin la cola de anuncios. */
+    if (!okC && /dailymotion/i.test(String(mC.url)) && String(mC.url).indexOf('?') > 0) {
+      const uP = String(mC.url).split('?')[0];
+      try {
+        const rP = await kino.fetch(uP, { timeoutMs: 6000, headers: hC });
+        const tP = rP && typeof rP.text === 'function' ? await rP.text() : String((rP && rP.text) || '');
+        const sP = String(tP);
+        const esP = /^\s*#EXTM3U/.test(sP.slice(0, 200));
+        log('dlat stream ' + id + ': el juez probó el PELADO ' + uP.replace(/^https?:\/\//, '') + ' → ' + (rP && rP.status) + ', ' + sP.length + ' letras, ' + (esP ? 'HLS VÁLIDO' : 'NO es HLS → ' + sP.slice(0, 80).replace(/\s+/g, ' ')));
+        if (esP) { mC.url = uP; okC = true; }
+      } catch (eP) { log('dlat stream ' + id + ': el juez no pudo probar el PELADO (' + ((eP && eP.code) || (eP && eP.message) || eP) + ')'); }
+    }
     if (okC) juezDlat.push({ m: mC, h: hC });
   }
   const primero = (juezDlat[0] && juezDlat[0].m) || media[0] || {};
@@ -1388,15 +1425,18 @@ registrarFuente({
           if (mEpUrl && /^https?:\/\//.test(mEpUrl[1])) servidores.push({ id: 'vidsrc-ext', name: 'VidSrc (episodeUrl)', link: mEpUrl[1] });
           const hayLink = servidores.some(function (s) { return s.link; });
           if (!hayLink) {
-            servidores.push({ id: 'vidsrc-xyz', name: 'VidSrc (embed directo)', link: 'https://vidsrc.xyz/embed/tv?tmdb=' + idT + '&season=1&episode=' + epN });
+            servidores.push({ id: 'vidsrc-xyz', name: 'VidSrc (embed directo)', link: puenteDe('https://vidsrc.xyz/embed/tv?tmdb=' + idT + '&season=1&episode=' + epN) });
             log('kdla scraper: sin enlaces útiles — peldaño VidSrc directo (' + servidores[servidores.length - 1].link.slice(0, 70) + ')');
           } else if (mEpUrl && /vidsrc\.me/.test(mEpUrl[1])) {
-            /* v0.3.31: vidsrc.me es lotería y esta noche salió 8 timeouts
-             * seguidos (log 10:20-10:24) — el embed gemelo vidsrc.xyz (otro
-             * dominio, otro billete) va DE ÚLTIMO en la cola: si los
-             * servidores reales no alcanzan cupo, se prueba él. */
-            servidores.push({ id: 'vidsrc-xyz', name: 'VidSrc (embed gemelo)', link: 'https://vidsrc.xyz/embed/tv?tmdb=' + idT + '&season=1&episode=' + epN });
-            log('kdla scraper: vidsrc.me en la cola — gemelo vidsrc.xyz como último billete');
+            /* v0.3.32: el gemelo PELADO murió — el teléfono no puede resolver
+             * vidsrc.xyz («points to a private address», log 11:40:54, y el
+             * toast «no se encontró el sitio vidsrc.xyz» en Goblin/Beso
+             * dinamita/Novio a la carta). El gemelo viaja POR EL PUENTE de
+             * Google (vidsrc-xyz.translate.goog, host ya aprobado *.translate.goog):
+             * otro dominio que sí resuelve, y el kino.fetch barato puede
+             * confesar el iframe del player antes de capturar. */
+            servidores.push({ id: 'vidsrc-xyz', name: 'VidSrc (embed gemelo)', link: puenteDe('https://vidsrc.xyz/embed/tv?tmdb=' + idT + '&season=1&episode=' + epN) });
+            log('kdla scraper: vidsrc.me en la cola — gemelo vidsrc.xyz por el puente de Google como último billete');
           }
           /* barato primero: kino.fetch del embed — si su página trae
            * m3u8/mp4 pelados, Stream SIN captura; si delata un iframe de
@@ -1449,7 +1489,20 @@ registrarFuente({
                 const capS = await kino.browser.capture(s.link, { timeoutMs: aS ? 20000 : 25000, autoplay: true }); /* 0.3.25: 25 s (docs: 1-25000) — el pre-roll delata al mp4 del anuncio y el m3u8 real tarda más */
                 const msS = capS && Array.isArray(capS.media) ? capS.media : [];
                 const mS1 = mediaDeCapturaKdla(msS);
-                if (mS1) {
+                /* v0.3.32 «EL ECO PROPIO»: streamtape confesó como «media» la
+                 * URL de su PROPIA página de embed (la captura pescó el
+                 * <video> placeholder que apunta al embed; log 11:43:58) y
+                 * viajó al player → http 404 («El servidor del video respondió
+                 * con un error», It's Okay to Not Be Okay). Si el elegido
+                 * comparte origen Y camino con el embed, es un eco, no video. */
+                const ecoS = (function () {
+                  if (!mS1 || !mS1.url || !s.link) return false;
+                  const a = String(mS1.url).replace(/^https?:\/\//i, '').split('#')[0];
+                  const b = String(s.link).replace(/^https?:\/\//i, '').split('#')[0];
+                  return a.split('?')[0] === b.split('?')[0];
+                })();
+                if (mS1 && ecoS) log('kdla scraper: ' + s.id + ' confesó su PROPIA página (eco, no es video) — siguiente servidor');
+                if (mS1 && !ecoS) {
                   log('kdla scraper: ' + s.id + ' confesó ' + msS.length + ' enlace(s) (elegido: ' + String(mS1.url || '').slice(0, 100) + ')');
                   const stS = { url: mS1.url, mime: mimeDe(mS1.url, mS1.mime), label: 'Kdramas.lat · ' + String(s.name || '').slice(0, 30) };
                   /* v0.3.25: el 403 del manifest de primecdn (log 01:11:39) — sin Referer
