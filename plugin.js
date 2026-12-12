@@ -522,7 +522,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.36';
+const VERSION = '0.3.37';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -1091,7 +1091,7 @@ function valijaSlug(slug) {
   return String(slug || '')
     .replace(/^https?:\/\/[^/]+/i, '')
     .replace(/^\//, '')
-    .replace(/^(?:serie|series|drama|doramas|title|ver|temporadas?|episodios)\//i, '')
+    .replace(/^(?:doramas-online|serie|series|drama|doramas|dorama|title|ver|temporadas?|episodios|tvshows|movies|peliculas?|shows)\//i, '')
     .replace(/\/+$/, '');
 }
 
@@ -1130,7 +1130,13 @@ function tarjetasDe(html, origen, patron, prefijo) {
     vistos[slug] = 1;
     const desde = marcas[i].at;
     const hasta = i + 1 < marcas.length ? marcas[i + 1].at : Math.min(t.length, desde + 2500);
-    const antes = t.slice(Math.max(marcas[i].fin, desde - 1500), desde);
+    /* v0.3.37: antes la ventana quedaba VACÍA siempre (fin > desde → slice
+     * invertido) y las fuentes con póster ANTES del ancla (den) nacían ciegas.
+     * Ahora sí mira atrás, recortando en el cierre del artículo previo para
+     * no robarle la cara a la tarjeta vecina. */
+    let antes = t.slice(Math.max(0, desde - 1500), desde);
+    const corteAntes = Math.max(antes.lastIndexOf('</article>'), antes.lastIndexOf('</li>'));
+    if (corteAntes >= 0) antes = antes.slice(corteAntes);
     const trozo = t.slice(desde, hasta);
     /* v0.2.2 (Registro V, pósters kdla vacíos en el Inicio): el srcSet de
      * kdla viaja como proxy /_next/image?url=<tmdb codificada> — el
@@ -1148,7 +1154,11 @@ function tarjetasDe(html, origen, patron, prefijo) {
     if (!badges.length && /espa[ñn]ol/.test(zona)) badges.push('Español');
     const anhoM = /\b(19\d{2}|20\d{2})\b/.exec(trozo);
     const item = {
-      id: prefijo + '-' + slug,
+      /* v0.3.37 «el pasaporte sin barras»: el contrato de Kino exige
+       * ^[A-Za-z0-9._~-]{1,128}$ para el id. dyt/dfx/den traían barras
+       * (dorama/..., tvshows/...) y Kino descartaba las tarjetas: Inicio
+       * vacío. Sanitizar el id SIEMPRE, sin tocar el ref. */
+      id: (prefijo + '-' + slug).replace(/[^A-Za-z0-9._~-]/g, '-'),
       ref: prefijo + ':' + slug,
       title: titulo.slice(0, 200),
       kind: 'series',
