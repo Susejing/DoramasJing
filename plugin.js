@@ -522,7 +522,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.38';
+const VERSION = '0.3.39';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -2065,47 +2065,12 @@ registrarFuente({
     const mV = /^ver\/([a-z0-9-]+)-(\d+)$/i.exec(bruto);
     if (!mV) throw errorDe('not_found', 'ref dyt inválida', 'Ese capítulo ya no es válido. Vuelve a abrir la ficha.');
     const urlEp = BASE_DYT + '/ver/' + mV[1] + '-' + mV[2];
-    const r = await traerPagina(urlEp, 12000);
-    const t = r && r.ok ? String(r.text) : '';
-    const g = t ? mediosGenericosDeHtml(t, true) : { media: [], iframes: [] };
-    log('dyt resolver ' + mV[1] + '-' + mV[2] + ': página ' + t.length + ' letras, media=' + g.media.length + ', iframes=' + g.iframes.length + (g.iframes.length ? ' · ' + g.iframes.slice(0, 3).map(function (u) { return String(u).replace(/^https?:\/\//, '').slice(0, 40); }).join(' | ') : ''));
-    if (g.media.length) {
-      const m1 = g.media[0];
-      return { url: m1.url, mime: mimeDe(m1.url, m1.mime), label: 'DoramasYT · directo', headers: { Referer: BASE_DYT + '/' } };
-    }
-    const iframes = (g.iframes || []).slice(0, 3);
-    for (const u of iframes) {
-      try {
-        const rE = await kino.fetch(u, { timeoutMs: 10000, headers: { Referer: BASE_DYT + '/' } });
-        const tE = rE && rE.ok && rE.text ? String(rE.text) : '';
-        if (tE) {
-          const gE = mediosGenericosDeHtml(tE, true);
-          if (gE.media.length) {
-            log('dyt resolver: ' + String(u).replace(/^https?:\/\//, '').slice(0, 40) + ' confesó media directa: ' + String(gE.media[0].url).slice(0, 90));
-            return { url: gE.media[0].url, mime: mimeDe(gE.media[0].url, gE.media[0].mime), label: 'DoramasYT · ' + String(u).replace(/^https?:\/\//, '').split('/')[0].slice(0, 24), headers: { Referer: String(u) } };
-          }
-        }
-      } catch (eE) { log('dyt resolver: el fetch del iframe no pudo (' + ((eE && eE.code) || (eE && eE.message) || eE) + ')'); }
-    }
-    if (iframes.length && kino.browser && typeof kino.browser.capture === 'function' && !navegadorOcupado()) {
-      for (const u of iframes.slice(0, 2)) {
-        try {
-          const cap = await conNavegadorOculto(function () { return kino.browser.capture(u, { timeoutMs: 20000, autoplay: true }); });
-          const ms = cap && Array.isArray(cap.media) ? cap.media : [];
-          const limpios = ms.filter(function (m) { return m && m.url && !esAnuncio(m.url); });
-          const m1 = limpios.find(function (m) { return /m3u8/.test(String(m.url)); }) || limpios[0];
-          if (m1) {
-            log('dyt resolver: la captura de ' + String(u).replace(/^https?:\/\//, '').slice(0, 40) + ' confesó ' + limpios.length + ' enlace(s) (elegido: ' + String(m1.url).slice(0, 90) + ')');
-            const st = { url: m1.url, mime: mimeDe(m1.url, m1.mime), label: 'DoramasYT · ' + String(u).replace(/^https?:\/\//, '').split('/')[0].slice(0, 24) };
-            st.headers = m1.headers && Object.keys(m1.headers).length ? Object.assign({}, m1.headers) : { Referer: String(u) };
-            if (cap && Array.isArray(cap.subtitles) && cap.subtitles.length) st.subtitles = cap.subtitles;
-            return st;
-          }
-          log('dyt resolver: la captura de ' + String(u).replace(/^https?:\/\//, '').slice(0, 40) + ' no confesó media limpia (' + ms.length + ' crudos)');
-        } catch (eC) { log('dyt resolver: la captura no pudo (' + ((eC && eC.code) || (eC && eC.message) || eC) + ')'); }
-      }
-    }
-    throw errorDe('unavailable', 'dyt resolver sin video', 'DoramasYT no entregó reproductores esta vez. Reintenta o mira el título en las otras fuentes.');
+    /* v0.3.39 «la cascada para todos»: dyt tenía SU PROPIO resolver (código
+     * viejo que fetchaba y capturaba archivos .js — 2 capturas quemadas por
+     * intento, Registro 21:15-21:17). Ahora usa la cascada compartida de
+     * resolverDoble: filtro .js, destapado, captura de la PÁGINA y el
+     * diagnóstico de capitulo.js (el endpoint del player viaja ahí). */
+    return resolverDoble(urlEp, BASE_DYT, 'dyt resolver ' + mV[1] + '-' + mV[2], 'DoramasYT');
   }
 });
 
@@ -2307,6 +2272,22 @@ registrarFuente({
         }
         if (nuevos) log('dfx episodios ' + slug + ': el JSON destapado confesó ' + nuevos + ' capítulos más');
       }
+      /* v0.3.39 «la promesa del og:description»: la ficha DECLARA el total
+       * («... dorama My Girlfriend is a Gumiho con 16 episodios», sondeo
+       * 21:01:46) pero el vuelo solo lista ~8. Se genera el resto bajo la
+       * raíz real de las anclas cosechadas. */
+      if (eps.length >= 1 && eps.length < 200) {
+        const om = /con\s+(\d+)\s+episodios/i.exec(t);
+        const totalD = om ? parseInt(om[1], 10) : 0;
+        if (totalD > eps.length && totalD <= 500) {
+          const raizEp = String(eps[0].ref).replace(/^dfx:\/episodios\//, '').replace(/-1x\d+$/, '');
+          let generados = 0;
+          for (let n = 1; n <= totalD; n++) {
+            if (!vistos[n]) { vistos[n] = 1; eps.push({ season: 1, number: n, ref: 'dfx:/episodios/' + raizEp + '-1x' + n, title: 'Episodio ' + n }); generados++; }
+          }
+          if (generados) log('dfx episodios ' + slug + ': generados ' + generados + ' capítulos del total declarado (' + totalD + ' eps, og:description)');
+        }
+      }
       log('dfx episodios ' + slug + ': ' + eps.length + ' capítulos (anclas /episodios/ ' + ((t.match(/\/episodios\//g) || []).length) + ', ficha ' + t.length + ' letras)');
     } else log('dfx episodios ' + slug + ': la ficha no confesó (' + motivoDeR(r) + ')');
     if (!eps.length) throw errorDe('unavailable', 'dfx episodios sin patrón aún', 'Doramasflix no entregó el listado de capítulos. Prueba este título en las otras fuentes o reintenta en un rato.');
@@ -2418,13 +2399,18 @@ registrarFuente({
        * capítulos por admin-ajax con el postID de la ficha. */
       if (!eps.length) {
         const idsPost = [];
-        const reId = /(?:"postID"\s*:\s*"?(\d+)"?|id="post-(\d+)"|data-post="(\d+)")/g;
+        /* v0.3.39: los 3 patrones viejos no pescaron NADA en la ficha
+         * (Registro 21:19 — sin una sola línea de ajax). WordPress delata
+         * el postID en el body class (single-tvshows postid-1328) y en el
+         * shortlink (?p=1328); dooplay también usa data-postid. */
+        const reId = /(?:"postID"\s*:\s*"?(\d+)"?|id="post-(\d+)"|data-post(?:id)?="(\d+)"|postid-(\d+)|"post_id"\s*:\s*"?(\d+)"?|\?p=(\d+))/g;
         let mI;
         while ((mI = reId.exec(t)) !== null) {
-          const idP = mI[1] || mI[2] || mI[3];
+          const idP = mI[1] || mI[2] || mI[3] || mI[4] || mI[5] || mI[6];
           if (idP && idsPost.indexOf(idP) === -1) idsPost.push(idP);
           if (idsPost.length >= 3) break;
         }
+        if (!idsPost.length) log('den episodios ' + slug + ': sin candidatos a postID — el ajax no puede intentarse');
         const tempsDeclaradas = (/Temporadas?<\/b>\s*<span class="valor">(\d+)</i.exec(t) || [])[1];
         const temporadas = Math.min(parseInt(tempsDeclaradas || '1', 10) || 1, 8);
         for (const idP of idsPost) {
@@ -2442,6 +2428,25 @@ registrarFuente({
                 if (!vistos[ll]) { vistos[ll] = 1; eps.push({ season: s2, number: n2, ref: 'den:/tvshows/' + esc + '/' + s2 + 'x' + n2 + '/', title: 'Episodio ' + n2 }); }
               }
               if (eps.length) log('den episodios ' + slug + ': el ajax (postID ' + idP + ', temporada ' + s + ') confesó ' + eps.length + ' capítulos');
+              if (!eps.length) {
+                /* v0.3.39: si el patrón específico no pescó, cosechar
+                 * CUALQUIER href con NxM del ajax (el formato real se
+                 * desconoce) y si nada, dejar la muestra cruda. */
+                const reG = /href\s*=\s*["'][^"\x27]*\/[^"\x27]*?(\d+)x(\d+)[^"\x27]*["\x27]/gi;
+                let mG;
+                while ((mG = reG.exec(tA)) !== null) {
+                  const s2 = parseInt(mG[1], 10) || 1;
+                  const n2 = parseInt(mG[2], 10);
+                  const ll = s2 + '-' + n2;
+                  if (n2 && !vistos[ll]) {
+                    vistos[ll] = 1;
+                    const cam = String(mG[0]).replace(/^href\s*=\s*["\x27]/i, '').replace(/["\x27]$/, '').replace(/^https?:\/\/[^\/]+/i, '');
+                    eps.push({ season: s2, number: n2, ref: 'den:' + cam, title: 'Episodio ' + n2 });
+                  }
+                }
+                if (eps.length) log('den episodios ' + slug + ': el ajax (postID ' + idP + ', temp ' + s + ') confesó ' + eps.length + ' por caminos genéricos');
+                else log('den episodios ' + slug + ': el ajax (postID ' + idP + ', temp ' + s + ') respondió ' + tA.length + ' letras sin enlaces — muestra: ' + tA.slice(0, 300).replace(/\s+/g, ' '));
+              }
             } catch (eA) { log('den episodios ' + slug + ': el ajax (postID ' + idP + ') no pudo (' + ((eA && eA.code) || eA) + ')'); }
           }
           if (eps.length) break;
@@ -3054,6 +3059,71 @@ async function roboDeCargador(idEp, modoSonda) {
 
 /* ---------- los sondeos (el corazón de la lupa) ---------- */
 
+/* ---------- las lupas extra de la 0.3.39 (por fuente) ---------- */
+
+/* dyt: bajar capitulo.js (delata el endpoint del player cifrado) y
+ * disecar la ficha (región del botón «Capítulos» y del botón episodio-1). */
+async function lupaDyt() {
+  try {
+    const rJ = await traerEnCrudo('https://www.doramasyt.com/js/capitulo.js?v=17759', { escalera: false, timeoutMs: 10000 });
+    const tJ = rJ && rJ.text ? await rJ.text() : '';
+    const urls = (tJ.match(/(?:https?:\/\/|\/wp-admin\/|\/api\/)[a-z0-9.\-\/_%?=&]{4,90}/gi) || []).slice(0, 12);
+    log('lupa dyt capitulo.js: status ' + ((rJ && rJ.status) || '?') + ', ' + tJ.length + ' letras — endpoints: ' + (urls.join(' | ') || 'ninguno'));
+    log('lupa dyt capitulo.js cabeza: ' + tJ.slice(0, 1200).replace(/\s+/g, ' '));
+    const rF = await traerEnCrudo(BASE_DYT + '/dorama/goblin-the-lonely-and-great-god-latino', { escalera: false, timeoutMs: 10000 });
+    const tF = rF && rF.text ? await rF.text() : '';
+    const regionDe = function (marcador) {
+      const i = tF.indexOf(marcador);
+      return i < 0 ? '(no está «' + marcador + '»)' : tF.slice(Math.max(0, i - 200), i + 500).replace(/\s+/g, ' ');
+    };
+    log('lupa dyt ficha (región «Capítulos»): ' + regionDe('Capítulos').slice(0, 600));
+    log('lupa dyt ficha (región episodio-1): ' + regionDe('episodio-1').slice(0, 600));
+    return 'lupa dyt lista';
+  } catch (e) { log('lupa dyt falló: ' + ((e && e.message) || e)); return 'lupa dyt falló'; }
+}
+
+/* dfx: la página del episodio NO trae iframes ni media — disecar el vuelo
+ * destapado por keywords de embeds y muestras de URLs escapadas. */
+async function lupaDfx() {
+  try {
+    const r = await traerEnCrudo(BASE_DFX + '/episodios/my-girlfriend-is-a-gumiho-1x1', { escalera: false, timeoutMs: 14000 });
+    const t = r && r.text ? await r.text() : '';
+    const destapado = t.replace(/\\{1,2}\//g, '/').replace(/\\+"/g, '"');
+    log('lupa dfx episodio: status ' + ((r && r.status) || '?') + ', ' + t.length + ' letras — menciones destapadas: ' + (mencionesDeClaves(destapado, 'streamtape|filemoon|mp4upload|streamwish|dood\\.|vidmoly|fembed|ok\\.ru|dailymotion|mega\\.nz|\\.m3u8|\\.mp4|embed|servidores|servers?|/api/', 8, 140).join(' ;; ').slice(0, 900) || 'NINGUNA'));
+    const escapadas = (t.match(/https?:\\{1,2}\/{1,2}[^"'\s\\]{8,100}/g) || []).slice(0, 10);
+    log('lupa dfx episodio URLs escapadas (' + escapadas.length + '): ' + (escapadas.join(' | ').slice(0, 700) || 'ninguna'));
+    return 'lupa dfx lista';
+  } catch (e) { log('lupa dfx falló: ' + ((e && e.message) || e)); return 'lupa dfx falló'; }
+}
+
+/* den: postID candidatos (más patrones), región #seasons y prueba del
+ * admin-ajax con cada candidato, dejando status/letras/primeras anclas. */
+async function lupaDen() {
+  try {
+    const rF = await traerEnCrudo(BASE_DEN + '/tvshows/el-peso-del-amor/', { escalera: false, timeoutMs: 12000 });
+    const tF = rF && rF.text ? await rF.text() : '';
+    const ids = [];
+    const reId = /postid-(\d+)|id="post-(\d+)"|data-post(?:id)?="(\d+)"|"postID"\s*:\s*"?(\d+)"?|\?p=(\d+)/gi;
+    let mI;
+    while ((mI = reId.exec(tF)) !== null && ids.length < 4) {
+      const id = mI[1] || mI[2] || mI[3] || mI[4] || mI[5];
+      if (id && ids.indexOf(id) < 0) ids.push(id);
+    }
+    log('lupa den ficha: ' + tF.length + ' letras, status ' + ((rF && rF.status) || '?') + ' — postID candidatos: ' + (ids.join(', ') || 'NINGUNO'));
+    const iS = tF.indexOf('id="seasons"');
+    log('lupa den ficha región seasons: ' + (iS < 0 ? '(no está #seasons)' : tF.slice(iS, iS + 800).replace(/\s+/g, ' ')));
+    for (const id of ids) {
+      try {
+        const rA = await traerEnCrudo(BASE_DEN + '/wp-admin/admin-ajax.php?action=action_select_season&season=1&postID=' + id, { escalera: false, timeoutMs: 10000 });
+        const tA = rA && rA.text ? await rA.text() : '';
+        const hrefs = (tA.match(/href\s*=\s*["'][^"']+["']/gi) || []).slice(0, 6);
+        log('lupa den ajax postID ' + id + ': status ' + ((rA && rA.status) || '?') + ', ' + tA.length + ' letras — hrefs: ' + (hrefs.join(' | ').slice(0, 500) || tA.slice(0, 200).replace(/\s+/g, ' ')));
+      } catch (eA) { log('lupa den ajax postID ' + id + ' falló: ' + ((eA && eA.code) || eA)); }
+    }
+    return 'lupa den lista';
+  } catch (e) { log('lupa den falló: ' + ((e && e.message) || e)); return 'lupa den falló'; }
+}
+
 async function action(key) {
   if (key === 'sondaKdla') {
     /* Huella 21 nov: catálogo /series y fichas /drama/NNNNN (el 404 de
@@ -3110,15 +3180,21 @@ async function action(key) {
     /* v0.3.36: la lupa de las fuentes nuevas — home, búsqueda en servidor,
      * ficha y capítulo REAL; todo lo que confiesen queda en el Registro. */
     const destinos = ['/', '/buscar?q=gumiho', '/dorama/goblin-the-lonely-and-great-god-latino', '/ver/goblin-the-lonely-and-great-god-latino-1'];
-    return { message: await sondeaFuente('DoramasYT', BASE_DYT, destinos, PATRON_DYT, 'capitulo|episodio') };
+    const msg = await sondeaFuente('DoramasYT', BASE_DYT, destinos, PATRON_DYT, 'capitulo|episodio');
+    const extra = await lupaDyt();
+    return { message: msg + ' ' + extra };
   }
   if (key === 'sondaDfx') {
     const destinos = ['/', '/buscar?q=gumiho', '/doramas-online/my-girlfriend-is-a-gumiho', '/episodios/my-girlfriend-is-a-gumiho-1x1'];
-    return { message: await sondeaFuente('Doramasflix', BASE_DFX, destinos, PATRON_DFX, 'capitulo|episodio') };
+    const msg = await sondeaFuente('Doramasflix', BASE_DFX, destinos, PATRON_DFX, 'capitulo|episodio');
+    const extra = await lupaDfx();
+    return { message: msg + ' ' + extra };
   }
   if (key === 'sondaDen') {
     const destinos = ['/', '/?s=amarte', '/tvshows/mi-destino-es-amarte/'];
-    return { message: await sondeaFuente('DoramasEnLatino', BASE_DEN, destinos, PATRON_DEN, 'capitulo|episodio') };
+    const msg = await sondeaFuente('DoramasEnLatino', BASE_DEN, destinos, PATRON_DEN, 'capitulo|episodio');
+    const extra = await lupaDen();
+    return { message: msg + ' ' + extra };
   }
   if (key === 'acercaDe') {
     return { message: 'DoramasJing v' + VERSION + ' — doramas en español por Susejing, hermano de AniJing. GPL-3.0: usa, mejora y comparte con crédito.' };
