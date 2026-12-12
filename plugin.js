@@ -522,7 +522,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.34';
+const VERSION = '0.3.35';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -1096,7 +1096,7 @@ function valijaSlug(slug) {
 }
 
 function prefijoNombre(p) {
-  return p === 'kdla' ? 'Kdramas.lat' : p === 'yandi' ? 'Yandispoiler' : p === 'dyt' ? 'DoramasYT' : 'DoramasLatinoX';
+  return p === 'kdla' ? 'Kdramas.lat' : p === 'yandi' ? 'Yandispoiler' : p === 'dyt' ? 'DoramasYT' : p === 'dfx' ? 'Doramasflix' : p === 'den' ? 'DoramasEnLatino' : 'DoramasLatinoX';
 }
 
 /* v0.1.1 (huella kdla): los pósters viajan como URL absoluta jpg/webp más
@@ -2364,6 +2364,259 @@ registrarFuente({
       }
     }
     throw errorDe('unavailable', 'dyt resolver sin video', 'DoramasYT no entregó reproductores esta vez. Reintenta o mira el título en las otras fuentes.');
+  }
+});
+
+/* v0.3.35 «EL DOBLAJE DOBLE»: el sondeo profundo del 11-12 dic 2026 (a
+ * pedido del usuario, tras confirmar que DoramasYT no trae sus títulos en
+ * latino) delató DOS fuentes menos conocidas, verificadas EN VIVO desde
+ * aquí: (1) Doramasflix (id 'dfx', BASE_DFX https://doramasflix.in) —
+ * búsqueda EN SERVIDOR /buscar?q= funciona; fichas /doramas-online/<slug>;
+ * capítulos /episodios/<slug>-1x<N>; tiene Miénteme, Gumiho, Cinderella
+ * Again, Jardín Secreto, Amor inolvidable y Destinado a amarte (Mi destino
+ * es amarte); (2) DoramasEnLatino (id 'den', BASE_DEN
+ * https://doramasenlatino.com) — búsqueda EN SERVIDOR /?s= funciona; fichas
+ * /tvshows/<slug>/ y /movies/<slug>/; el formato exacto de los enlaces de
+ * capítulo es DESCONOCIDO (open_url no pudo leer una página de episodio):
+ * los cosechadores prueben varios patrones y el log delata la estructura
+ * real para afinar la 0.3.36. Los players viven tras JavaScript: la cascada
+ * compartida (media directa → kino.fetch del iframe → captura con
+ * navegador oculto → error honesto) deja diagnóstico en cada peldaño. */
+
+/* Cascada de resolver compartida por dfx y den: media → iframes → captura. */
+async function resolverDoble(urlEp, base, idLog, etiqueta) {
+  const r = await traerPagina(urlEp, 12000);
+  const t = r && r.ok ? String(r.text) : '';
+  const g = t ? mediosGenericosDeHtml(t, true) : { media: [], iframes: [] };
+  log(idLog + ': página ' + t.length + ' letras, media=' + g.media.length + ', iframes=' + g.iframes.length + (g.iframes.length ? ' · ' + g.iframes.slice(0, 3).map(function (u) { return String(u).replace(/^https?:\/\//, '').slice(0, 40); }).join(' | ') : ''));
+  if (g.media.length) {
+    const m1 = g.media[0];
+    return { url: m1.url, mime: mimeDe(m1.url, m1.mime), label: etiqueta + ' · directo', headers: { Referer: base + '/' } };
+  }
+  const iframes = (g.iframes || []).slice(0, 3);
+  for (const u of iframes) {
+    try {
+      const rE = await kino.fetch(u, { timeoutMs: 10000, headers: { Referer: base + '/' } });
+      const tE = rE && rE.ok && rE.text ? String(rE.text) : '';
+      if (tE) {
+        const gE = mediosGenericosDeHtml(tE, true);
+        if (gE.media.length) {
+          log(idLog + ': ' + String(u).replace(/^https?:\/\//, '').slice(0, 40) + ' confesó media directa: ' + String(gE.media[0].url).slice(0, 90));
+          return { url: gE.media[0].url, mime: mimeDe(gE.media[0].url, gE.media[0].mime), label: etiqueta + ' · ' + String(u).replace(/^https?:\/\//, '').split('/')[0].slice(0, 24), headers: { Referer: String(u) } };
+        }
+      }
+    } catch (eE) { log(idLog + ': el fetch del iframe no pudo (' + ((eE && eE.code) || (eE && eE.message) || eE) + ')'); }
+  }
+  if (iframes.length && kino.browser && typeof kino.browser.capture === 'function' && !navegadorOcupado()) {
+    for (const u of iframes.slice(0, 2)) {
+      try {
+        const cap = await conNavegadorOculto(function () { return kino.browser.capture(u, { timeoutMs: 20000, autoplay: true }); });
+        const ms = cap && Array.isArray(cap.media) ? cap.media : [];
+        const limpios = ms.filter(function (m) { return m && m.url && !esAnuncio(m.url); });
+        const m1 = limpios.find(function (m) { return /m3u8/.test(String(m.url)); }) || limpios[0];
+        if (m1) {
+          log(idLog + ': la captura de ' + String(u).replace(/^https?:\/\//, '').slice(0, 40) + ' confesó ' + limpios.length + ' enlace(s) (elegido: ' + String(m1.url).slice(0, 90) + ')');
+          const st = { url: m1.url, mime: mimeDe(m1.url, m1.mime), label: etiqueta + ' · ' + String(u).replace(/^https?:\/\//, '').split('/')[0].slice(0, 24) };
+          st.headers = m1.headers && Object.keys(m1.headers).length ? Object.assign({}, m1.headers) : { Referer: String(u) };
+          if (cap && Array.isArray(cap.subtitles) && cap.subtitles.length) st.subtitles = cap.subtitles;
+          return st;
+        }
+        log(idLog + ': la captura de ' + String(u).replace(/^https?:\/\//, '').slice(0, 40) + ' no confesó media limpia (' + ms.length + ' crudos)');
+      } catch (eC) { log(idLog + ': la captura no pudo (' + ((eC && eC.code) || (eC && eC.message) || eC) + ')'); }
+    }
+  }
+  throw errorDe('unavailable', idLog + ' sin video', etiqueta + ' no entregó reproductores esta vez. Reintenta o mira el título en las otras fuentes.');
+}
+
+const BASE_DFX = 'https://doramasflix.in';
+const PATRON_DFX = '(?:https?:\\/\\/[a-z0-9.-]+)?\\/doramas-online\\/[a-z0-9-]+\\/?';
+
+registrarFuente({
+  id: 'dfx',
+  etiqueta: 'Doramasflix (Latino)',
+
+  async buscar(q) {
+    const t = String(q || '').trim();
+    if (!t) return [];
+    const r = await traerPagina(BASE_DFX + '/buscar?q=' + encodeURIComponent(t), 10000);
+    const items = r && r.ok ? tarjetasDe(r.text, BASE_DFX, PATRON_DFX, 'dfx') : [];
+    if (!items.length) log('dfx buscar: /buscar no confesó tarjetas para «' + t + '» (' + motivoDeR(r) + ') — inventario: ' + inventarioDe(r && r.text, PATRON_DFX).join(' | ').slice(0, 400));
+    return items.slice(0, 25);
+  },
+
+  async portada() {
+    const r = await traerPagina(BASE_DFX + '/', 9000);
+    if (!r || !r.ok) { log('dfx portada: no-ok (' + motivoDeR(r) + ')'); return []; }
+    const items = tarjetasDe(r.text, BASE_DFX, PATRON_DFX, 'dfx').slice(0, 24);
+    if (!items.length) log('dfx portada: SIN tarjetas — ' + vocabularioDe(r.text) + ' — inventario: ' + inventarioDe(r.text, PATRON_DFX).join(' | ').slice(0, 500));
+    return items.length ? [{ id: 'dfx-inicio', title: 'Lo último · Doramasflix', ref: 'dfx-inicio', items: items }] : [];
+  },
+
+  async hoja(ref, cursor) {
+    if (ref !== 'dfx-inicio') return null;
+    const pag = parseInt(String(cursor || '1'), 10) || 1;
+    if (pag > 1) return { items: [], next: null };
+    const r = await traerPagina(BASE_DFX + '/', 12000);
+    if (!r || !r.ok) throw errorDe('unavailable', 'doramasflix ' + motivos(r), 'Doramasflix no respondió. Revisa tu conexión o inténtalo en un rato.');
+    const items = tarjetasDe(r.text, BASE_DFX, PATRON_DFX, 'dfx').slice(0, 60);
+    return { items: items, next: null };
+  },
+
+  async detalle(slug) {
+    const r = await traerPagina(BASE_DFX + '/doramas-online/' + slug, 12000);
+    if (!r || !r.ok || !r.text) {
+      log('dfx detalle: /doramas-online/' + slug + ' no confesó (' + motivoDeR(r) + ')');
+      return null;
+    }
+    return infoDePaginaSerie(r.text, slug, 'Doramasflix', BASE_DFX);
+  },
+
+  async episodios(slug) {
+    /* La ficha lista los capítulos como anclas /episodios/<slug>-1x<N>
+     * (verificado en vivo: /episodios/my-girlfriend-is-a-gumiho-1x1
+     * existe). Cosecha + plan B con slugs vecinos + diagnóstico. */
+    const r = await traerPagina(BASE_DFX + '/doramas-online/' + slug, 12000);
+    const t = r && r.ok ? String(r.text) : '';
+    const eps = [];
+    const vistos = {};
+    if (t) {
+      const esc = String(slug).replace(/[^a-z0-9-]/g, '');
+      const re = new RegExp('href\\s*=\\s*["\'](?:https?:\\/\\/[a-z0-9.-]+)?\\/episodios\\/(' + esc + ')-1x(\\d+)["\']', 'gi');
+      let m;
+      while ((m = re.exec(t)) !== null) {
+        const n = parseInt(m[2], 10);
+        if (!vistos[n]) { vistos[n] = 1; eps.push({ season: 1, number: n, ref: 'dfx:/episodios/' + esc + '-1x' + n, title: 'Episodio ' + n }); }
+      }
+      if (!eps.length) {
+        const raiz = esc.slice(0, Math.min(esc.length, 10));
+        const re2 = /href\s*=\s*["'](?:https?:\/\/[a-z0-9.-]+)?\/episodios\/([a-z0-9-]+)-1x(\d+)["']/gi;
+        const vecinos = {};
+        while ((m = re2.exec(t)) !== null) {
+          if (!raiz || String(m[1]).indexOf(raiz) !== 0) continue;
+          const n = parseInt(m[2], 10);
+          if (!vistos[m[1] + '-' + n]) { vistos[m[1] + '-' + n] = 1; vecinos[m[1]] = 1; eps.push({ season: 1, number: n, ref: 'dfx:/episodios/' + m[1] + '-1x' + n, title: 'Episodio ' + n }); }
+        }
+        if (eps.length) log('dfx episodios ' + slug + ': el plan B confesó ' + eps.length + ' capítulos bajo slugs vecinos (' + Object.keys(vecinos).join(', ').slice(0, 120) + ')');
+      }
+      log('dfx episodios ' + slug + ': ' + eps.length + ' capítulos (anclas /episodios/ ' + ((t.match(/\/episodios\//g) || []).length) + ', ficha ' + t.length + ' letras)');
+    } else log('dfx episodios ' + slug + ': la ficha no confesó (' + motivoDeR(r) + ')');
+    if (!eps.length) throw errorDe('unavailable', 'dfx episodios sin patrón aún', 'Doramasflix no entregó el listado de capítulos. Prueba este título en las otras fuentes o reintenta en un rato.');
+    eps.sort(function (a, b) { return a.number - b.number; });
+    return eps;
+  },
+
+  async resolver(ref) {
+    /* El ref es el camino del capítulo (dfx:/episodios/<slug>-1x<N>). */
+    const bruto = String(ref || '').replace(/^dfx:/, '').replace(/^\/+|\/+$/g, '');
+    const mV = /^episodios\/([a-z0-9-]+)-1x(\d+)$/i.exec(bruto);
+    if (!mV) throw errorDe('not_found', 'ref dfx inválida', 'Ese capítulo ya no es válido. Vuelve a abrir la ficha.');
+    return resolverDoble(BASE_DFX + '/episodios/' + mV[1] + '-1x' + mV[2], BASE_DFX, 'dfx resolver ' + mV[1] + '-1x' + mV[2], 'Doramasflix');
+  }
+});
+
+const BASE_DEN = 'https://doramasenlatino.com';
+const PATRON_DEN = '(?:https?:\\/\\/[a-z0-9.-]+)?\\/(?:tvshows|movies)\\/[a-z0-9-]+\\/?';
+
+registrarFuente({
+  id: 'den',
+  etiqueta: 'DoramasEnLatino',
+
+  async buscar(q) {
+    const t = String(q || '').trim();
+    if (!t) return [];
+    const r = await traerPagina(BASE_DEN + '/?s=' + encodeURIComponent(t), 10000);
+    const items = r && r.ok ? tarjetasDe(r.text, BASE_DEN, PATRON_DEN, 'den') : [];
+    if (!items.length) log('den buscar: /?s= no confesó tarjetas para «' + t + '» (' + motivoDeR(r) + ') — inventario: ' + inventarioDe(r && r.text, PATRON_DEN).join(' | ').slice(0, 400));
+    return items.slice(0, 25);
+  },
+
+  async portada() {
+    const r = await traerPagina(BASE_DEN + '/', 9000);
+    if (!r || !r.ok) { log('den portada: no-ok (' + motivoDeR(r) + ')'); return []; }
+    const items = tarjetasDe(r.text, BASE_DEN, PATRON_DEN, 'den').slice(0, 24);
+    if (!items.length) log('den portada: SIN tarjetas — ' + vocabularioDe(r.text) + ' — inventario: ' + inventarioDe(r.text, PATRON_DEN).join(' | ').slice(0, 500));
+    return items.length ? [{ id: 'den-inicio', title: 'Lo último · DoramasEnLatino', ref: 'den-inicio', items: items }] : [];
+  },
+
+  async hoja(ref, cursor) {
+    if (ref !== 'den-inicio') return null;
+    const pag = parseInt(String(cursor || '1'), 10) || 1;
+    if (pag > 1) return { items: [], next: null };
+    const r = await traerPagina(BASE_DEN + '/', 12000);
+    if (!r || !r.ok) throw errorDe('unavailable', 'doramasenlatino ' + motivos(r), 'DoramasEnLatino no respondió. Revisa tu conexión o inténtalo en un rato.');
+    const items = tarjetasDe(r.text, BASE_DEN, PATRON_DEN, 'den').slice(0, 60);
+    return { items: items, next: null };
+  },
+
+  async detalle(slug) {
+    const r = await traerPagina(BASE_DEN + '/tvshows/' + slug + '/', 12000);
+    if (!r || !r.ok || !r.text) {
+      const rM = await traerPagina(BASE_DEN + '/movies/' + slug + '/', 12000);
+      if (!rM || !rM.ok || !rM.text) {
+        log('den detalle: /tvshows/ y /movies/' + slug + ' no confesaron (' + motivoDeR(r) + ' / ' + motivoDeR(rM) + ')');
+        return null;
+      }
+      return infoDePaginaSerie(rM.text, slug, 'DoramasEnLatino', BASE_DEN);
+    }
+    return infoDePaginaSerie(r.text, slug, 'DoramasEnLatino', BASE_DEN);
+  },
+
+  async episodios(slug) {
+    /* El formato de los enlaces de capítulo es DESCONOCIDO (la página de
+     * episodio no se pudo leer desde aquí). Prueba patrones típicos de
+     * WordPress y si nadie pesca, el log confiesa qué anclas trae la
+     * ficha para afinar la 0.3.36. */
+    const r = await traerPagina(BASE_DEN + '/tvshows/' + slug + '/', 12000);
+    const t = r && r.ok ? String(r.text) : '';
+    const eps = [];
+    const vistos = {};
+    if (t) {
+      const esc = String(slug).replace(/[^a-z0-9-]/g, '');
+      const patrones = [
+        { re: new RegExp('href\\s*=\\s*["\'](?:https?:\\/\\/[a-z0-9.-]+)?\\/(?:tvshows|movies)\\/' + esc + '\\/(\\d+)x(\\d+)\\/?["\']', 'gi'), camino: function (a, b) { return '/tvshows/' + esc + '/' + a + 'x' + b + '/'; } },
+        { re: new RegExp('href\\s*=\\s*["\'](?:https?:\\/\\/[a-z0-9.-]+)?\\/episodios?\\/' + esc + '-(\\d+)x(\\d+)["\']', 'gi'), camino: function (a, b) { return '/episodios/' + esc + '-' + a + 'x' + b; } },
+        { re: new RegExp('href\\s*=\\s*["\'](?:https?:\\/\\/[a-z0-9.-]+)?\\/episodios?\\/' + esc + '-(\\d+)["\']', 'gi'), camino: function (a) { return '/episodios/' + esc + '-' + a; } },
+        { re: new RegExp('href\\s*=\\s*["\'](?:https?:\\/\\/[a-z0-9.-]+)?\\/ver\\/' + esc + '-(\\d+)["\']', 'gi'), camino: function (a) { return '/ver/' + esc + '-' + a; } }
+      ];
+      for (const p of patrones) {
+        p.re.lastIndex = 0;
+        let m;
+        while ((m = p.re.exec(t)) !== null) {
+          const s = parseInt(m[1], 10) || 1;
+          const n = parseInt(m[2] || m[1], 10);
+          const llave = s + '-' + n;
+          if (!vistos[llave]) { vistos[llave] = 1; eps.push({ season: s, number: n, ref: 'den:' + p.camino(String(m[1]), String(m[2] || m[1])), title: 'Episodio ' + n }); }
+        }
+        if (eps.length) { log('den episodios ' + slug + ': el patrón ' + p.re.source.slice(0, 60) + ' confesó ' + eps.length + ' capítulos'); break; }
+      }
+      if (!eps.length) {
+        /* plan B: cualquier ancla que nombre el slug con formato NxM */
+        const raiz = esc.slice(0, Math.min(esc.length, 10));
+        const reB = /href\s*=\s*["']([^"']*(\d+)x(\d+)[^"']*)["']/gi;
+        const vecinos = {};
+        let mB;
+        while ((mB = reB.exec(t)) !== null) {
+          const cam = String(mB[1]);
+          if (cam.indexOf(raiz) !== 0 && cam.indexOf('/' + esc) === -1) continue;
+          const s = parseInt(mB[2], 10) || 1;
+          const n = parseInt(mB[3], 10);
+          const llave = s + '-' + n;
+          if (!vistos[llave]) { vistos[llave] = 1; vecinos[cam.slice(0, 40)] = 1; eps.push({ season: s, number: n, ref: 'den:' + (cam.charAt(0) === '/' ? cam : '/' + cam), title: 'Episodio ' + n }); }
+        }
+        if (eps.length) log('den episodios ' + slug + ': el plan B confesó ' + eps.length + ' capítulos por caminos vecinos (' + Object.keys(vecinos).slice(0, 3).join(' | ').slice(0, 160) + ')');
+      }
+      log('den episodios ' + slug + ': ' + eps.length + ' capítulos, ficha ' + t.length + ' letras — anclas crudas: ' + ((t.match(/href\s*=\s*["'][^"']*(?:episodio|capitulo|\/ver\/|x\d)/gi) || []).slice(0, 6).join(' | ').slice(0, 400)));
+    } else log('den episodios ' + slug + ': la ficha no confesó (' + motivoDeR(r) + ')');
+    if (!eps.length) throw errorDe('unavailable', 'den episodios sin patrón aún', 'DoramasEnLatino no entregó el listado de capítulos. Prueba este título en las otras fuentes o reintenta en un rato.');
+    eps.sort(function (a, b) { return a.number - b.number || a.season - b.season; });
+    return eps;
+  },
+
+  async resolver(ref) {
+    /* El ref guarda el camino crudo cosechado de la ficha (den:<camino>). */
+    const bruto = String(ref || '').replace(/^den:/, '').replace(/^\/+|\/+$/g, '');
+    if (!/^[a-z0-9\/._-]+$/i.test(bruto)) throw errorDe('not_found', 'ref den inválida', 'Ese capítulo ya no es válido. Vuelve a abrir la ficha.');
+    return resolverDoble(BASE_DEN + '/' + bruto, BASE_DEN, 'den resolver ' + bruto.slice(0, 60), 'DoramasEnLatino');
   }
 });
 
