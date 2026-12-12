@@ -522,7 +522,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.35';
+const VERSION = '0.3.36';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -1096,7 +1096,7 @@ function valijaSlug(slug) {
 }
 
 function prefijoNombre(p) {
-  return p === 'kdla' ? 'Kdramas.lat' : p === 'yandi' ? 'Yandispoiler' : p === 'dyt' ? 'DoramasYT' : p === 'dfx' ? 'Doramasflix' : p === 'den' ? 'DoramasEnLatino' : 'DoramasLatinoX';
+  return p === 'kdla' ? 'Kdramas.lat' : p === 'dyt' ? 'DoramasYT' : p === 'dfx' ? 'Doramasflix' : p === 'den' ? 'DoramasEnLatino' : 'DoramasJing';
 }
 
 /* v0.1.1 (huella kdla): los pósters viajan como URL absoluta jpg/webp más
@@ -1805,108 +1805,6 @@ async function episodiosYandiCosecha(r1, slug) {
   return eps;
 }
 
-registrarFuente({
-  id: 'yandi',
-  etiqueta: 'Yandispoiler',
-
-  async buscar(q) {
-    const t = String(q || '').trim();
-    if (!t) return [];
-    const rta1 = await traerPagina(BASE_YANDI + '/?s=' + encodeURIComponent(t), { timeoutMs: 12000 });
-    if (rta1 && rta1.ok) {
-      const items = tarjetasDe(rta1.text, BASE_YANDI, PATRON_YANDI, 'yandi');
-      if (items.length) return items.slice(0, 25);
-      { const ag = anclasGenericas(rta1.text); guardaDiagYandi(String(rta1.text).length, vocabularioDe(rta1.text), ag); log('yandi buscar: ' + String(rta1.text).length + ' letras, 0 tarjetas de la ficha, anclas: ' + ag.slice(0, 2).join(' | ').slice(0, 110)); }
-    }
-    /* Respaldo honesto: caminar /series/ y filtrar por título. */
-    const rta2 = await traerPagina(BASE_YANDI + '/series/', { timeoutMs: 12000 });
-    const todos = rta2 && rta2.ok ? tarjetasDe(rta2.text, BASE_YANDI, PATRON_YANDI, 'yandi') : [];
-    const nq = t.toLowerCase();
-    const filtrados = todos.filter(function (x) { return (x.title || '').toLowerCase().indexOf(nq) >= 0; });
-    if (!filtrados.length) log('yandi buscar: /?s= y /series/ no trajeron nada para «' + t + '» (¿búsqueda JS? la sondea contará)' + (rta2 && rta2.ok ? ' — anclas /series/: ' + anclasGenericas(rta2.text).join(' | ').slice(0, 600) : ''));
-    return filtrados.slice(0, 25);
-  },
-
-  async portada() {
-    const tareas = [
-      (async () => {
-        const r = await traerPagina(BASE_YANDI + '/', 10000);
-        const items = r && r.ok ? tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 20) : [];
-        if (r && r.text) { const ag = anclasGenericas(r.text); if (!items.length) guardaDiagYandi(String(r.text).length, vocabularioDe(r.text), ag); log('yandi portada: ' + (r.ok ? 'ok' : 'no-ok') + ', ' + String(r.text).length + ' letras, tarjetas=' + items.length + ', anclas: ' + ag.slice(0, 2).join(' | ').slice(0, 110)); }
-        return items.length ? { id: 'yandi-inicio', title: 'Destacados · Yandispoiler', ref: 'yandi-inicio', items: items } : null;
-      })(),
-      (async () => {
-        const r = await traerPagina(BASE_YANDI + '/series/', 12000);
-        const items = r && r.ok ? tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 20) : [];
-        if (r && r.text) { const ag = anclasGenericas(r.text); if (!items.length) guardaDiagYandi(String(r.text).length, vocabularioDe(r.text), ag); log('yandi portada /series/: ' + (r.ok ? 'ok' : 'no-ok') + ', ' + String(r.text).length + ' letras, tarjetas=' + items.length + ', anclas: ' + ag.slice(0, 2).join(' | ').slice(0, 110)); }
-        return items.length ? { id: 'yandi-series', title: 'Series · Yandispoiler', ref: 'yandi-series', items: items } : null;
-      })()
-    ];
-    const rtas = await Promise.all(tareas.map((x) => x.catch((e) => { log('yandi fila', (e && e.message) || e); return null; })));
-    const filas = [];
-    for (const f of rtas) if (f) filas.push(f);
-    return filas;
-  },
-
-  async hoja(ref, cursor) {
-    if (ref !== 'yandi-inicio' && ref !== 'yandi-series') return null;
-    const pag = parseInt(String(cursor || '1'), 10) || 1;
-    if (ref === 'yandi-series') {
-      const camino = pag > 1 ? '/series/?page=' + pag : '/series/';
-      const r = await traerPagina(BASE_YANDI + camino, 12000);
-      if (!r || !r.ok) {
-        if (pag > 1) return { items: [], next: null };
-        throw errorDe('unavailable', 'yandispoiler ' + motivos(r), 'Yandispoiler no respondió. Revisa tu conexión o inténtalo en un rato.');
-      }
-      const items = tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 60);
-      if (!items.length) { const ag = anclasGenericas(r.text); guardaDiagYandi(String(r.text).length, vocabularioDe(r.text), ag); log('yandi hoja /series/: ' + String(r.text).length + ' letras, 0 tarjetas (' + vocabularioDe(r.text) + ') — anclas: ' + ag.join(' | ').slice(0, 600)); }
-      const next = items.length >= 40 ? String(pag + 1) : null;
-      return { items: items, next: next };
-    }
-    if (pag > 1) return { items: [], next: null };
-    const r = await traerPagina(BASE_YANDI + '/', 10000);
-    if (!r || !r.ok) throw errorDe('unavailable', 'yandispoiler ' + motivos(r), 'Yandispoiler no respondió.');
-    const items0 = tarjetasDe(r.text, BASE_YANDI, PATRON_YANDI, 'yandi').slice(0, 60);
-    if (!items0.length) { const ag = anclasGenericas(r.text); guardaDiagYandi(String(r.text).length, vocabularioDe(r.text), ag); log('yandi hoja inicio: ' + String(r.text).length + ' letras, 0 tarjetas (' + vocabularioDe(r.text) + ') — anclas: ' + ag.join(' | ').slice(0, 600)); }
-    return { items: items0, next: null };
-  },
-
-  async detalle(slug) {
-    const r = await traerPagina(BASE_YANDI + '/series/' + slug + '/', 12000);
-    if (!r || !r.ok || !r.text) return null;
-    return infoDePaginaSerie(r.text, slug, 'Yandispoiler', BASE_YANDI);
-  },
-
-  async episodios(slug) {
-    /* La lista vive en la ficha y en /temporadas/: la 0.3 la leerá con
-     * la huella del sondeo. v0.2: lo que la forma conocida de URL dé. */
-    const r1 = await traerPagina(BASE_YANDI + '/series/' + slug + '/', 12000);
-    let eps = r1 && r1.ok ? episodiosYandi(r1.text, slug) : [];
-    if (!eps.length) {
-      const r2 = await traerPagina(BASE_YANDI + '/temporadas/' + slug + '-temporada-1/', 12000);
-      eps = r2 && r2.ok ? episodiosYandi(r2.text, slug) : [];
-      if (eps.length) log('yandi episodios ' + slug + ': la lista vive en /temporadas/ (la ficha no la trae)');
-    }
-    /* v0.3.12: la cosecha del slug vecino — ficha, vecinos y búsqueda. */
-    if (!eps.length) {
-      eps = await episodiosYandiCosecha(r1, slug);
-    }
-    if (!eps.length) {
-      { const ag = r1 && r1.text ? anclasGenericas(r1.text) : []; if (ag.length) guardaDiagYandi(r1 && r1.text ? String(r1.text).length : 0, vocabularioDe(r1.text || ''), ag); }
-      /* v0.3.21: la ficha se trae por navegador (180k letras, log 23:31)
-       * pero no tiene anclas /episodios/ — volcar menciones del HTML para
-       * delatar el patrón real de URL de episodios. */
-      const menY = r1 && r1.text ? mencionesDeClaves(String(r1.text), 'episod|temporada|capitulo|/ver/|1x1', 5, 200).join(' ;; ').slice(0, 600) : 'sin ficha';
-      log('yandi episodios ' + slug + ': sin cosecha (ficha ' + (r1 && r1.text ? String(r1.text).length : 0) + ' letras) — menciones de la ficha: ' + menY);
-      throw errorDe('unavailable', 'yandi episodios cerrados', 'Yandispoiler abrió la ficha pero no publicó anclas de episodios (cambió su estructura). Corre la sondea de Yandispoiler (ahora vuelca las menciones de «Episodio») y prueba este título en DoramasLatinoX.');
-    }
-    return eps;
-  },
-
-  async resolver() {
-    throw errorDe('unavailable', 'resolver yandi pendiente', 'Yandispoiler guarda sus servidores tras una aduana de JavaScript (el juego de las flores): es el otro pendiente de la 0.4. Mira este dorama en DoramasLatinoX mientras tanto.');
-  }
-});
 
 /* ---------- fuente: doramaslatinox.com ---------- */
 
@@ -2040,191 +1938,6 @@ async function episodiosDeHuellas(huellas, slug) {
   return [];
 }
 
-registrarFuente({
-  id: 'dlat',
-  etiqueta: 'DoramasLatinoX',
-
-  async buscar(q) {
-    const t = String(q || '').trim();
-    if (!t) return [];
-    const rta1 = await traerPagina(BASE_DLAT + '/?s=' + encodeURIComponent(t), { timeoutMs: 12000 });
-    if (rta1 && rta1.ok) {
-      const items = tarjetasDe(rta1.text, BASE_DLAT, PATRON_DLAT, 'dlat');
-      if (items.length) return items.slice(0, 25);
-    }
-    log('dlat buscar: /?s= no trajo nada para «' + t + '» (¿búsqueda interna JS? la sondea contará)');
-    return [];
-  },
-
-  async portada() {
-    const r = await traerPagina(BASE_DLAT + '/', 12000);
-    if (r && r.ok) {
-      const items = tarjetasDe(r.text, BASE_DLAT, PATRON_DLAT, 'dlat').slice(0, 20);
-      if (items.length) {
-        return [{ id: 'dlat-inicio', title: 'Doramas · DoramasLatinoX', ref: 'dlat-inicio', items: items }];
-      }
-      log('dlat portada: SIN tarjetas con el patrón actual — ' + vocabularioDe(r.text));
-      return [];
-    }
-    return [];
-  },
-
-  async hoja(ref, cursor) {
-    if (ref !== 'dlat-inicio') return null;
-    const pag = parseInt(String(cursor || '1'), 10) || 1;
-    if (pag > 1) return { items: [], next: null };
-    const r = await traerPagina(BASE_DLAT + '/', 12000);
-    if (!r || !r.ok) throw errorDe('unavailable', 'doramaslatinox ' + motivos(r), 'DoramasLatinoX no respondió. Revisa tu conexión o inténtalo en un rato.');
-    return { items: tarjetasDe(r.text, BASE_DLAT, PATRON_DLAT, 'dlat').slice(0, 60), next: null };
-  },
-
-  async detalle(slug) {
-    /* Huella del 21 nov: la ficha vive en /series/slug/ (raíz con post-id). */
-    const caminos = ['/series/' + slug + '/', '/series/' + slug, '/drama/' + slug, '/serie/' + slug, '/doramas/' + slug];
-    for (const c of caminos) {
-      const r = await traerPagina(BASE_DLAT + c, 10000);
-      if (r && r.ok && r.text) {
-        log('dlat detalle: la ficha vive en ' + c);
-        const info = infoDePaginaSerie(r.text, slug, 'DoramasLatinoX', BASE_DLAT);
-        if (info) return info;
-      }
-    }
-    return null;
-  },
-
-  async episodios(slug) {
-    /* Huella del 21 nov: capítulos /episodio/slug-NxM/ listados en la
-     * ficha (y hasta en los resultados de búsqueda). Rescate por patrón. */
-    const rta1 = await traerPagina(BASE_DLAT + '/series/' + slug + '/', 12000);
-    const fichaText = rta1 && rta1.ok && rta1.text ? String(rta1.text) : '';
-    let eps = await episodiosDeHuellas([fichaText], slug);
-    if (!eps.length) {
-      const rta2 = await traerPagina(BASE_DLAT + '/?s=' + encodeURIComponent(slug), 10000);
-      eps = await episodiosDeHuellas([rta2 && rta2.text], slug);
-      if (eps.length) log('dlat episodios ' + slug + ': la lista apareció en la búsqueda (?s=), no en la ficha');
-    }
-    /* v0.2.1 (huella del episodio 1x6): respaldo por página de temporada. */
-    if (!eps.length) {
-      const rta3 = await traerPagina(BASE_DLAT + '/temporada/' + slug + '-temporada-1/', 12000);
-      eps = await episodiosDeHuellas([rta3 && rta3.text], slug);
-      if (eps.length) log('dlat episodios ' + slug + ': la lista vive en /temporada/slug-temporada-1/');
-    }
-    /* v0.2.1 (huella del episodio 1x6): la página del PRIMER episodio trae
-     * la «Season Episodes List» completa — el respaldo astuto. */
-    if (!eps.length) {
-      const rta4 = await traerPagina(BASE_DLAT + '/episodio/' + slug + '-1x1/', 12000);
-      eps = await episodiosDeHuellas([rta4 && rta4.text], slug);
-      if (eps.length) log('dlat episodios ' + slug + ': la lista apareció en la página del episodio 1x1 (Season Episodes List)');
-    }
-    /* v0.3.3 (log 19:26 + sondeos): todo lo de arriba da 404 o vacío con
-     * «La emperatriz divorciada» — pero la ficha CONFIESA «Nombre inglés:
-     * The Remarried Empress». Candidatos slug-izados: página 1x1 del
-     * nombre inglés y búsqueda CON ESPACIOS (WordPress ignora los
-     * guiones en el s=; la sondea /?s=amor mostró resultados verdaderos
-     * y hasta anclas /episodio/ de vecinos). Cada hallazgo al Registro. */
-    if (!eps.length) {
-      const candidatos = slugsCandidatosDe(slug, fichaText);
-      for (const c of candidatos) {
-        if (!c || c === slug) continue;
-        const rc = await traerPagina(BASE_DLAT + '/episodio/' + c + '-1x1/', 12000);
-        eps = rc && rc.ok ? episodiosDlat(rc.text, c) : [];
-        if (eps.length) { log('dlat episodios ' + slug + ': la lista confesó bajo el nombre inglés «' + c + '» (página 1x1)'); return eps; }
-      }
-      for (const c of candidatos) {
-        if (!c || c === slug) continue;
-        const rq = await traerPagina(BASE_DLAT + '/?s=' + encodeURIComponent(c.replace(/-/g, ' ')), 10000);
-        eps = rq && rq.ok ? await episodiosDeHuellas([rq.text], c) : [];
-        if (eps.length) { log('dlat episodios ' + slug + ': la búsqueda con el nombre inglés «' + c + '» trajo la lista'); return eps; }
-      }
-    }
-    if (!eps.length) throw errorDe('unavailable', 'dlat episodios sin patrón', 'DoramasLatinoX no listó capítulos para este título (las fuentes pueden tener catálogos distintos). Busca la serie en el Inicio o en las otras fuentes.');
-    return eps;
-  },
-
-  /* v0.3.5: la captura viva, separada del Stream (la usa el resolver
-   * principal Y las alternativas perezosas 'dlat2:' — memoria salvo
-   * fresh). */
-  async capturaDeEpisodio(idEp, fresco, topeMs) {
-    const id = String(idEp || '').trim();
-    if (!fresco) {
-      try {
-        const memo = kino.storage && typeof kino.storage.get === 'function' ? kino.storage.get('djResolv:' + id) : null;
-        if (memo && memo.media && memo.media.length && Number.isFinite(memo.t) && (Date.now() - memo.t) < 600000) return memo;
-      } catch (eM) { /* la memoria nunca rompe */ }
-    }
-    if (kino.browser && typeof kino.browser.capture === 'function') {
-      /* v0.3.6: las OPCIONES de la captura (Kino 0.9.54, contrato:
-       * detrás de la guardia captureAll === true; un Kino viejo las
-       * ignora y llama igual). autoplay concentra el sonido para que el
-       * <video> asome (el log 23:43 cantó «the page showed nothing
-       * playable» — el sitio arma el reproductor tras JavaScript y la
-       * captura dormida no pesca nada); captureAll pescar TODOS los
-       * servidores (el menú «Servidor» gana repuestos). */
-      /* v0.3.13: 18 s en vez de 25 — la captura que va a fallar avisa
-       * antes y el usuario no se queda girando media eternidad. */
-      const opts = { timeoutMs: Math.max(4000, Math.min(18000, Number(topeMs) || 18000)), autoplay: true }; /* v0.3.28: tope corto opcional para el último tren */
-      if (kino.browser.captureAll === true) {
-        opts.captureAll = true;
-      }
-      try {
-        const cap = await kino.browser.capture(BASE_DLAT + '/episodio/' + id + '/', opts);
-        const media = cap && Array.isArray(cap.media) ? cap.media : [];
-        if (media.length) {
-          const memo = { t: Date.now(), media: media.slice(0, 4), subs: cap.subtitles || [] };
-          try { if (kino.storage && typeof kino.storage.set === 'function') kino.storage.set('djResolv:' + id, memo); } catch (eS) {}
-          log('dlat resolver ' + id + ': la captura pescó ' + media.length + ' servidor(es) — ' + media.map(function (m) { return String(m.url || '').slice(0, 110); }).join(' | ')); /* v0.3.29: vuelo del URL */
-          return memo;
-        }
-        log('dlat resolver ' + id + ': la captura no pescó video');
-      } catch (eC) {
-        const codeC = (eC && eC.code) || '';
-        if (codeC !== 'busy' && codeC !== 'blocked' && codeC !== 'not_allowed' && codeC !== 'timeout') log('dlat resolver ' + id + ': la captura falló: ' + ((eC && eC.message) || eC));
-        else log('dlat resolver ' + id + ': la captura no pudo (' + codeC + ')');
-      }
-    } else {
-      log('dlat resolver ' + id + ': sin navegador de captura en este Kino');
-    }
-    return null;
-  },
-
-  /* v0.3.5 «EL REPRODUCTOR ROBA EL SERVIDOR»: memoria primero (10 min),
-   * captura después, y la fábrica streamDeCaptura arma el Stream con
-   * copias perezosas etiquetadas. Sin nada: caída honesta que pide
-   * reintentar (la captura a la segunda suele pescar). */
-  async resolver(idEp) {
-    const id = String(idEp || '').trim();
-    if (!/^[a-z0-9-]+\d+x\d+$/i.test(id)) {
-      throw errorDe('not_found', 'episodio inválido', 'Ese episodio ya no es válido. Vuelve a la lista de capítulos.');
-    }
-    /* memoria primero (10 min, lectura directa para poder meter el
-     * mensajero de la 0.3.7 ANTES de la captura). */
-    let memo = null;
-    try {
-      const rM = kino.storage && typeof kino.storage.get === 'function' ? kino.storage.get('djResolv:' + id) : null;
-      if (rM && rM.media && rM.media.length && Number.isFinite(rM.t) && (Date.now() - rM.t) < 600000) memo = rM;
-    } catch (eM) { /* la memoria nunca rompe */ }
-    if (memo && memo.media && memo.media.length) {
-      return streamDeCaptura(id, memo, true);
-    }
-    /* v0.3.7 «EL MENSAJERO DEL AJAX»: preguntar primero al admin-ajax
-     * (2-5 s, barato); la captura SOLO si el mensajero no confiesa (75 s
-     * de resolve alcanzan para ambos). El robo guarda su pesca en la
-     * misma memoria 'djResolv:<id>'. */
-    const robado = await roboDeCargador(id, false);
-    if (robado && robado.media && robado.media.length) {
-      return streamDeCaptura(id, robado, false);
-    }
-    /* v0.3.28 «EL ÚLTIMO TREN»: si el player ajeno falló (abyssplayer/
-     * listeamed se tragaron su captura y el ajax calló), la captura de la
-     * página YA NO se omite — corre de último con tope corto 12 s. */
-    const cap = await this.capturaDeEpisodio(id, true, dlatPlayerAjeno ? 12000 : undefined);
-    if (dlatPlayerAjeno) log('dlat resolver ' + id + ': el player ajeno falló — la captura de la página corre de último (último tren, 12 s)');
-    if (cap && cap.media && cap.media.length) {
-      return streamDeCaptura(id, cap, false);
-    }
-    throw errorDe('unavailable', 'resolver dlat sin video', 'El servidor de este episodio usa JavaScript que la captura no pescó esta vez. Reintenta (a la segunda suelen asomarse los enlaces) o mira el título en otra fuente.');
-  }
-});
 
 /* v0.3.34 «LA FUENTE LATINA»: entra DoramasYT (id 'dyt', BASE_DYT
  * https://www.doramasyt.com) — sondeada EN VIVO el 8 dic 2026: la portada
@@ -2646,7 +2359,7 @@ function configDe(clave) {
 
 function fuenteDeConfig() {
   const v = String(configDe('fuente') || '').toLowerCase().trim();
-  return (v === 'kdla' || v === 'yandi' || v === 'dlat') ? v : '';
+  return FUENTES[v] ? v : '';
 }
 
 function fuentesActivas() {
@@ -3174,6 +2887,18 @@ async function roboDeCargador(idEp, modoSonda) {
   return null;
 }
 
+/* v0.3.36 «LA LIMPIEZA Y LA LUPA»: (1) RETIRO a Yandispoiler (sitio 503
+ * crónico, jamás dio datos) y a DoramasLatinoX (su dailymotion está
+ * blindado por anuncios y su catálogo nunca pesca desde el teléfono) —
+ * decisión del usuario; sus helpers huérfanos quedan muertos e inofensivos.
+ * (2) Las tres fuentes nuevas amanecieron con el Inicio vacío: sondeos
+ * NUEVOS «Sondear DoramasYT / Doramasflix / DoramasEnLatino» (escuela
+ * sondeaFuente) que disecan home, búsqueda, ficha y capítulo REAL y dejan
+ * TODO en el Registro para afinar los cosechadores. (3) Los selectores de
+ * fuente (fuenteDeConfig y fuenteValidaPantalla) ahora son DINÁMICOS contra
+ * FUENTES — antes solo aceptaban kdla/yandi/dlat y las opciones nuevas del
+ * manifiesto se ignoraban. */
+
 /* ---------- los sondeos (el corazón de la lupa) ---------- */
 
 async function action(key) {
@@ -3228,30 +2953,19 @@ async function action(key) {
       return { message: 'La sondea del reproductor falló: ' + ((eS && eS.message) || eS) + '. Mándame el Registro igual.' };
     }
   }
-  if (key === 'sondaYandi') {
-    const destinos = ['/', '/series/', '/series/love-in-disguise/', '/temporadas/love-in-disguise-temporada-1/', '/episodios/love-in-disguise-1x9/'];
-    return { message: await sondeaFuente('Yandispoiler', BASE_YANDI, destinos, PATRON_YANDI, 'episodio') };
+  if (key === 'sondaDyt') {
+    /* v0.3.36: la lupa de las fuentes nuevas — home, búsqueda en servidor,
+     * ficha y capítulo REAL; todo lo que confiesen queda en el Registro. */
+    const destinos = ['/', '/buscar?q=gumiho', '/dorama/goblin-the-lonely-and-great-god-latino', '/ver/goblin-the-lonely-and-great-god-latino-1'];
+    return { message: await sondeaFuente('DoramasYT', BASE_DYT, destinos, PATRON_DYT, 'capitulo|episodio') };
   }
-  if (key === 'sondaDlat') {
-    /* Huella 21 nov: fichas /series/slug/ y capítulos /episodio/slug-NxM/ */
-    const destinos = ['/', '/?s=amor', '/series/cuando-encuentre-la-luna/', '/temporada/cuando-encuentre-la-luna-temporada-1/', '/episodio/erase-un-amor-rural-1x6/'];
-    return { message: await sondeaFuente('DoramasLatinoX', BASE_DLAT, destinos, PATRON_DLAT, 'episodio') };
+  if (key === 'sondaDfx') {
+    const destinos = ['/', '/buscar?q=gumiho', '/doramas-online/my-girlfriend-is-a-gumiho', '/episodios/my-girlfriend-is-a-gumiho-1x1'];
+    return { message: await sondeaFuente('Doramasflix', BASE_DFX, destinos, PATRON_DFX, 'capitulo|episodio') };
   }
-  if (key === 'sondaDlatAjax') {
-    /* v0.3.7 «EL MENSAJERO DEL AJAX»: la sondea del cargador — el teléfono
-     * corre la táctica del ajax en modo diagnosticador (sin navegar, sin
-     * captura) y TODO confesión queda en el Registro. */
-    try {
-      /* v0.3.19: dos pacientes — el control (erase, su taquilla SÍ confiesa)
-       * y el enfermo (de-nueve-a-seis vive bajo el slug vecino
-       * las-nueve-piezas-del-puzle y su taquilla calla). */
-      const res1 = await roboDeCargador('erase-un-amor-rural-1x6', true);
-      const res2 = await roboDeCargador('las-nueve-piezas-del-puzle-1x8', true);
-      const res = res1 || res2;
-      return { message: res ? 'La sondea del cargador PESCÓ: hay media en el Registro. Mándame el Registro (Ajustes ▸ Registro de DoramasJing) y afino el robo final.' : 'La sondea del cargador terminó sin pesca: TODO lo que confesó (o negó) quedó en el Registro. Mándame el Registro (Ajustes ▸ Registro de DoramasJing) y afino la táctica.' };
-    } catch (eS) {
-      return { message: 'La sondea del cargador falló: ' + ((eS && eS.message) || eS) + '. Mándame el Registro igual.' };
-    }
+  if (key === 'sondaDen') {
+    const destinos = ['/', '/?s=amarte', '/tvshows/mi-destino-es-amarte/'];
+    return { message: await sondeaFuente('DoramasEnLatino', BASE_DEN, destinos, PATRON_DEN, 'capitulo|episodio') };
   }
   if (key === 'acercaDe') {
     return { message: 'DoramasJing v' + VERSION + ' — doramas en español por Susejing, hermano de AniJing. GPL-3.0: usa, mejora y comparte con crédito.' };
@@ -3265,7 +2979,7 @@ const CLAVE_FUENTE_PANTALLA = 'doramasjing_fuente_pantalla';
 
 function fuenteValidaPantalla(x) {
   const v = String(x || '').toLowerCase().trim();
-  return (v === 'todas' || v === 'kdla' || v === 'yandi' || v === 'dlat') ? v : '';
+  return (v === 'todas' || FUENTES[v]) ? v : '';
 }
 
 function fuenteDePantalla(state) {
@@ -3384,19 +3098,6 @@ function rielDePantalla(fila) {
   return riel;
 }
 
-/* v0.3.15: el diagnóstico de yandi leído de la memoria para la pantalla
- * (la línea del Registro se puede perder; la pantalla no). */
-function leerDiagYandi() {
-  try {
-    const bruto = kino.storage && typeof kino.storage.get === 'function' ? kino.storage.get('djYandiDiag') : null;
-    if (!bruto) return null;
-    const j = typeof bruto === 'string' ? JSON.parse(bruto) : bruto;
-    if (!j || !Array.isArray(j.anclas) || !j.anclas.length) return null;
-    const hace = j.t ? Math.round((Date.now() - j.t) / 60000) : null;
-    return 'Yandi sin datos — su home (' + (j.letras || '?') + ' letras' + (hace != null ? ', hace ' + hace + ' min' : '') + ') trajo estas anclas: ' + j.anclas.join(' | ');
-  } catch (eD) { return null; }
-}
-
 async function screen(arg) {
   const a = arg || {};
   const state = a.state && typeof a.state === 'object' ? a.state : {};
@@ -3440,15 +3141,9 @@ async function screen(arg) {
       for (const riel of b.rieles) hijos.push(riel);
       cuerpo.push({ type: 'Column', gap: 12, children: hijos });
     }
-    const diagT = leerDiagYandi();
-    if (diagT) cuerpo.push({ type: 'Text', text: diagT.slice(0, 800), style: 'caption', padding: 4 });
     cuerpo.push({ type: 'Text', text: 'DoramasJing v' + VERSION + ' · El dorama con la firma de Susejing', style: 'caption', padding: 4 });
   } else {
     for (const fila of filas) cuerpo.push(rielDePantalla(fila));
-    if ((fuenteValidaPantalla(state.fuente) || '') === 'yandi') {
-      const diagT2 = leerDiagYandi();
-      if (diagT2) cuerpo.push({ type: 'Text', text: diagT2.slice(0, 800), style: 'caption', padding: 4 });
-    }
     cuerpo.push({ type: 'Text', text: 'DoramasJing v' + VERSION + ' · El dorama con la firma de Susejing', style: 'caption', padding: 4 });
   }
   return {

@@ -1,10 +1,10 @@
 {
   "id": "doramasjing",
   "name": "DoramasJing",
-  "version": "0.3.35",
+  "version": "0.3.36",
   "apiVersion": 20,
   "entry": "plugin.js",
-  "description": "Doramas en latino y subtitulado: búsqueda, Inicio, fichas, episodios y reproductor. La 0.3.35 estrena Doramasflix y DoramasEnLatino (títulos en latino). La 0.3.34 estrenó DoramasYT. La 0.3.33 da veredicto honesto si solo hay anuncios. El sello de Susejing.",
+  "description": "Doramas en latino y subtitulado: búsqueda, Inicio, fichas, episodios y reproductor. Fuentes: Kdramas.lat, DoramasYT, Doramasflix y DoramasEnLatino (títulos en latino). La 0.3.36 retira las fuentes muertas y trae sondas de diagnóstico. El sello de Susejing.",
   "author": "Susejing",
   "homepage": "https://github.com/Susejing/DoramasJing",
   "visualBrowser": true,
@@ -13,10 +13,6 @@
     "www.doramasyt.com",
     "kdramas.lat",
     "www.kdramas.lat",
-    "yandispoiler.net",
-    "www.yandispoiler.net",
-    "doramaslatinox.com",
-    "www.doramaslatinox.com",
     "doramasflix.in",
     "www.doramasflix.in",
     "doramasenlatino.com",
@@ -81,14 +77,6 @@
           "label": "Kdramas.lat"
         },
         {
-          "value": "yandi",
-          "label": "Yandispoiler"
-        },
-        {
-          "value": "dlat",
-          "label": "DoramasLatinoX"
-        },
-        {
           "value": "dyt",
           "label": "DoramasYT"
         },
@@ -115,21 +103,22 @@
       "hint": "Abre la página de un capítulo real y anota dónde esconde el vídeo"
     },
     {
-      "key": "sondaYandi",
+      "key": "sondaDyt",
       "type": "action",
-      "label": "Sondear Yandispoiler",
-      "hint": "Prueba series, temporadas y episodios de Yandispoiler, anota en el registro"
+      "label": "Sondear DoramasYT",
+      "hint": "Prueba home, búsqueda, ficha y capítulo de DoramasYT y anota en el registro"
     },
     {
-      "key": "sondaDlat",
+      "key": "sondaDfx",
       "type": "action",
-      "label": "Sondear DoramasLatinoX",
-      "hint": "Prueba el catálogo y fichas de DoramasLatinoX y anota en el registro"
+      "label": "Sondear Doramasflix",
+      "hint": "Prueba home, búsqueda, ficha y capítulo de Doramasflix y anota en el registro"
     },
     {
-      "key": "sondaDlatAjax",
+      "key": "sondaDen",
       "type": "action",
-      "label": "Sondear el cargador de DLatinoX"
+      "label": "Sondear DoramasEnLatino",
+      "hint": "Prueba home, búsqueda y ficha de DoramasEnLatino y anota en el registro"
     },
     {
       "key": "acercaDe",
