@@ -522,7 +522,7 @@
 // también caza value="https://..." (los <option> que JS pinte); (3) el
 // mensajero dlat ya no es mudo en play (postid + veredicto de la
 // taquilla al Registro).
-const VERSION = '0.3.37';
+const VERSION = '0.3.38';
 // cuatro curas del mismo árbol. (1) CANDADO: el navegador oculto admite
 // UNA página a la vez — el Inicio abría dos en paralelo y Kino cantaba
 // «busy: another hidden page is open»; ahora hay candado y tope de 9 s
@@ -2030,6 +2030,25 @@ registrarFuente({
         }
         if (eps.length) log('dyt episodios ' + slug + ': el plan B confesó ' + eps.length + ' capítulos bajo slugs vecinos (' + Object.keys(vecinos).join(', ').slice(0, 120) + ')');
       }
+      /* v0.3.38 «los botones delatan»: la ficha pinta los capítulos como
+       * botones id="episodio-N" (el player carga por AJAX). Del máximo N y
+       * de la raíz real revelada por las anclas /ver/ se genera el resto:
+       * ojo, el slug del EPISODIO puede diferir del de la ficha (Goblin:
+       * /dorama/goblin-...-sub-espanol → /ver/goblin-...-latino-1), así que
+       * SOLO se genera cuando una ancla real reveló la raíz. */
+      const botones = {};
+      let mB;
+      const reB = /id="episodio-(\d+)"/g;
+      while ((mB = reB.exec(t)) !== null) botones[parseInt(mB[1], 10)] = 1;
+      const maxN = Math.max.apply(null, Object.keys(botones).map(Number).concat([0]));
+      if (eps.length === 1 && maxN > 1 && maxN <= 500) {
+        const raizEp = String(eps[0].ref).replace(/^dyt:\/ver\//, '').replace(/-\d+$/, '');
+        let generados = 0;
+        for (let n = 1; n <= maxN; n++) {
+          if (!vistos[n] && !vistos[raizEp + '-' + n]) { vistos[n] = 1; vistos[raizEp + '-' + n] = 1; eps.push({ season: 1, number: n, ref: 'dyt:/ver/' + raizEp + '-' + n, title: 'Episodio ' + n }); generados++; }
+        }
+        if (generados) log('dyt episodios ' + slug + ': generados ' + generados + ' capítulos bajo la raíz real /ver/' + raizEp + '-N (botones hasta ' + maxN + ')');
+      }
       log('dyt episodios ' + slug + ': ' + eps.length + ' capítulos (anclas /ver/ ' + ((t.match(/\/ver\//g) || []).length) + ', ficha ' + t.length + ' letras)');
     } else log('dyt episodios ' + slug + ': la ficha no confesó (' + motivoDeR(r) + ')');
     if (!eps.length) throw errorDe('unavailable', 'dyt episodios sin patrón aún', 'DoramasYT no entregó el listado de capítulos. Prueba este título en las otras fuentes o reintenta en un rato.');
@@ -2107,20 +2126,47 @@ registrarFuente({
  * navegador oculto → error honesto) deja diagnóstico en cada peldaño. */
 
 /* Cascada de resolver compartida por dfx y den: media → iframes → captura. */
+/* v0.3.38: kino.fetch devuelve .text como función (Response-like) —
+ * String(r.text) daba el código de la función y el fetch de iframes
+ * NUNCA pudo cosechar media. Este lector acepta ambos mundos. */
+async function textoDeRespuesta(r) {
+  if (!r) return '';
+  const tx = r.text;
+  if (typeof tx === 'function') { try { return String(await tx()); } catch (eT) { return ''; } }
+  return String(tx || '');
+}
+
 async function resolverDoble(urlEp, base, idLog, etiqueta) {
   const r = await traerPagina(urlEp, 12000);
   const t = r && r.ok ? String(r.text) : '';
   const g = t ? mediosGenericosDeHtml(t, true) : { media: [], iframes: [] };
-  log(idLog + ': página ' + t.length + ' letras, media=' + g.media.length + ', iframes=' + g.iframes.length + (g.iframes.length ? ' · ' + g.iframes.slice(0, 3).map(function (u) { return String(u).replace(/^https?:\/\//, '').slice(0, 40); }).join(' | ') : ''));
+  /* v0.3.38: los «iframes» de scripts .js eran falsos positivos (dyt
+   * capturaba capitulo.js en vez de la página — timeout asegurado). */
+  const iframes = (g.iframes || []).filter(function (u) { return !/\.js(?:\?|$)/.test(String(u)); }).slice(0, 3);
+  log(idLog + ': página ' + t.length + ' letras, media=' + g.media.length + ', iframes=' + g.iframes.length + (iframes.length ? ' · ' + iframes.slice(0, 3).map(function (u) { return String(u).replace(/^https?:\/\//, '').slice(0, 40); }).join(' | ') : ''));
   if (g.media.length) {
     const m1 = g.media[0];
     return { url: m1.url, mime: mimeDe(m1.url, m1.mime), label: etiqueta + ' · directo', headers: { Referer: base + '/' } };
   }
-  const iframes = (g.iframes || []).slice(0, 3);
+  /* v0.3.38 «el destapado»: Next.js (dfx) viaja con barras escapadas —
+   * el JSON del vuelo esconde los embeds. Despachalar y volver a cosechar
+   * ANTES del bucle de iframes, para que los hallazgos también se fetchen. */
+  if (!g.media.length && t) {
+    const destapado = t.replace(/\\{1,2}\//g, '/').replace(/\\+"/g, '"');
+    const g2 = destapado.length !== t.length ? mediosGenericosDeHtml(destapado, true) : { media: [], iframes: [] };
+    if (g2.media.length) {
+      log(idLog + ': el JSON destapado confesó media directa: ' + String(g2.media[0].url).slice(0, 90));
+      return { url: g2.media[0].url, mime: mimeDe(g2.media[0].url, g2.media[0].mime), label: etiqueta + ' · json', headers: { Referer: base + '/' } };
+    }
+    for (const u2 of (g2.iframes || [])) {
+      const limpio2 = String(u2);
+      if (!/\.js(?:\?|$)/.test(limpio2) && !iframes.some(function (u) { return String(u) === limpio2; })) iframes.push(limpio2);
+    }
+  }
   for (const u of iframes) {
     try {
       const rE = await kino.fetch(u, { timeoutMs: 10000, headers: { Referer: base + '/' } });
-      const tE = rE && rE.ok && rE.text ? String(rE.text) : '';
+      const tE = rE && rE.ok ? await textoDeRespuesta(rE) : '';
       if (tE) {
         const gE = mediosGenericosDeHtml(tE, true);
         if (gE.media.length) {
@@ -2130,23 +2176,48 @@ async function resolverDoble(urlEp, base, idLog, etiqueta) {
       }
     } catch (eE) { log(idLog + ': el fetch del iframe no pudo (' + ((eE && eE.code) || (eE && eE.message) || eE) + ')'); }
   }
+  const capturar = async function (urlCap, etiquetaCap) {
+    const cap = await conNavegadorOculto(function () { return kino.browser.capture(urlCap, { timeoutMs: 20000, autoplay: true }); });
+    const ms = cap && Array.isArray(cap.media) ? cap.media : [];
+    const limpios = ms.filter(function (m) { return m && m.url && !esAnuncio(m.url); });
+    const m1 = limpios.find(function (m) { return /m3u8/.test(String(m.url)); }) || limpios[0];
+    if (m1) {
+      log(idLog + ': la captura de ' + String(urlCap).replace(/^https?:\/\//, '').slice(0, 40) + ' confesó ' + limpios.length + ' enlace(s) (elegido: ' + String(m1.url).slice(0, 90) + ')');
+      const st = { url: m1.url, mime: mimeDe(m1.url, m1.mime), label: etiqueta + ' · ' + etiquetaCap };
+      st.headers = m1.headers && Object.keys(m1.headers).length ? Object.assign({}, m1.headers) : { Referer: String(urlCap) };
+      if (cap && Array.isArray(cap.subtitles) && cap.subtitles.length) st.subtitles = cap.subtitles;
+      return st;
+    }
+    log(idLog + ': la captura de ' + String(urlCap).replace(/^https?:\/\//, '').slice(0, 40) + ' no confesó media limpia (' + ms.length + ' crudos)');
+    return null;
+  };
   if (iframes.length && kino.browser && typeof kino.browser.capture === 'function' && !navegadorOcupado()) {
     for (const u of iframes.slice(0, 2)) {
       try {
-        const cap = await conNavegadorOculto(function () { return kino.browser.capture(u, { timeoutMs: 20000, autoplay: true }); });
-        const ms = cap && Array.isArray(cap.media) ? cap.media : [];
-        const limpios = ms.filter(function (m) { return m && m.url && !esAnuncio(m.url); });
-        const m1 = limpios.find(function (m) { return /m3u8/.test(String(m.url)); }) || limpios[0];
-        if (m1) {
-          log(idLog + ': la captura de ' + String(u).replace(/^https?:\/\//, '').slice(0, 40) + ' confesó ' + limpios.length + ' enlace(s) (elegido: ' + String(m1.url).slice(0, 90) + ')');
-          const st = { url: m1.url, mime: mimeDe(m1.url, m1.mime), label: etiqueta + ' · ' + String(u).replace(/^https?:\/\//, '').split('/')[0].slice(0, 24) };
-          st.headers = m1.headers && Object.keys(m1.headers).length ? Object.assign({}, m1.headers) : { Referer: String(u) };
-          if (cap && Array.isArray(cap.subtitles) && cap.subtitles.length) st.subtitles = cap.subtitles;
-          return st;
-        }
-        log(idLog + ': la captura de ' + String(u).replace(/^https?:\/\//, '').slice(0, 40) + ' no confesó media limpia (' + ms.length + ' crudos)');
+        const st = await capturar(u, String(u).replace(/^https?:\/\//, '').split('/')[0].slice(0, 24));
+        if (st) return st;
       } catch (eC) { log(idLog + ': la captura no pudo (' + ((eC && eC.code) || (eC && eC.message) || eC) + ')'); }
     }
+  }
+  /* v0.3.38: captura de la PÁGINA del episodio — el JS del sitio carga el
+   * player (dyt usa una API con token; den/dooplay trae iframes por ajax)
+   * y el navegador oculto ve los pedidos de media. */
+  if (kino.browser && typeof kino.browser.capture === 'function' && !navegadorOcupado()) {
+    try {
+      const stP = await capturar(urlEp, 'página');
+      if (stP) return stP;
+    } catch (eP) { log(idLog + ': la captura de la página no pudo (' + ((eP && eP.code) || (eP && eP.message) || eP) + ')'); }
+  }
+  /* v0.3.38 diagnóstico dyt: los botones data-player viajan cifrados y el
+   * player llama una API (data-usa-api="1"). capitulo.js delata el endpoint
+   * — lo dejamos en el Registro para la siguiente ronda. */
+  if (/doramasyt\.com/.test(urlEp) && /data-player=/.test(t)) {
+    try {
+      const rJ = await kino.fetch('https://www.doramasyt.com/js/capitulo.js', { timeoutMs: 8000 });
+      const tJ = rJ && rJ.ok ? await textoDeRespuesta(rJ) : '';
+      const urls = (tJ.match(/https?:\/\/[a-z0-9.\-\/_%?=&]+/gi) || []).slice(0, 8);
+      log(idLog + ': capitulo.js ' + tJ.length + ' letras — endpoints: ' + (urls.join(' | ') || 'ninguno'));
+    } catch (eJ) { log(idLog + ': capitulo.js no pudo (' + ((eJ && eJ.code) || (eJ && eJ.message) || eJ) + ')'); }
   }
   throw errorDe('unavailable', idLog + ' sin video', etiqueta + ' no entregó reproductores esta vez. Reintenta o mira el título en las otras fuentes.');
 }
@@ -2220,6 +2291,21 @@ registrarFuente({
           if (!vistos[m[1] + '-' + n]) { vistos[m[1] + '-' + n] = 1; vecinos[m[1]] = 1; eps.push({ season: 1, number: n, ref: 'dfx:/episodios/' + m[1] + '-1x' + n, title: 'Episodio ' + n }); }
         }
         if (eps.length) log('dfx episodios ' + slug + ': el plan B confesó ' + eps.length + ' capítulos bajo slugs vecinos (' + Object.keys(vecinos).join(', ').slice(0, 120) + ')');
+      }
+      /* v0.3.38 «el vuelo destapado»: la ficha Next.js lista SOLO ~8
+       * capítulos como anclas; el resto viaja en el JSON de vuelo con
+       * barras escapadas. Despachalar y cosechar sin exigir href=,
+       * SOLO con el slug exacto (el lateral trae episodios ajenos). */
+      if (eps.length < 80) {
+        const destapado = t.replace(/\\{1,2}\//g, '/').replace(/\\+"/g, '"');
+        const re3 = new RegExp('\\/episodios\\/(' + esc + ')-1x(\\d+)', 'g');
+        let m3;
+        let nuevos = 0;
+        while ((m3 = re3.exec(destapado)) !== null) {
+          const n = parseInt(m3[2], 10);
+          if (!vistos[n]) { vistos[n] = 1; eps.push({ season: 1, number: n, ref: 'dfx:/episodios/' + esc + '-1x' + n, title: 'Episodio ' + n }); nuevos++; }
+        }
+        if (nuevos) log('dfx episodios ' + slug + ': el JSON destapado confesó ' + nuevos + ' capítulos más');
       }
       log('dfx episodios ' + slug + ': ' + eps.length + ' capítulos (anclas /episodios/ ' + ((t.match(/\/episodios\//g) || []).length) + ', ficha ' + t.length + ' letras)');
     } else log('dfx episodios ' + slug + ': la ficha no confesó (' + motivoDeR(r) + ')');
@@ -2327,6 +2413,63 @@ registrarFuente({
           if (!vistos[llave]) { vistos[llave] = 1; vecinos[cam.slice(0, 40)] = 1; eps.push({ season: s, number: n, ref: 'den:' + (cam.charAt(0) === '/' ? cam : '/' + cam), title: 'Episodio ' + n }); }
         }
         if (eps.length) log('den episodios ' + slug + ': el plan B confesó ' + eps.length + ' capítulos por caminos vecinos (' + Object.keys(vecinos).slice(0, 3).join(' | ').slice(0, 160) + ')');
+      }
+      /* v0.3.38 «la lista que viaja en ajax»: el tema (DooPlay) carga los
+       * capítulos por admin-ajax con el postID de la ficha. */
+      if (!eps.length) {
+        const idsPost = [];
+        const reId = /(?:"postID"\s*:\s*"?(\d+)"?|id="post-(\d+)"|data-post="(\d+)")/g;
+        let mI;
+        while ((mI = reId.exec(t)) !== null) {
+          const idP = mI[1] || mI[2] || mI[3];
+          if (idP && idsPost.indexOf(idP) === -1) idsPost.push(idP);
+          if (idsPost.length >= 3) break;
+        }
+        const tempsDeclaradas = (/Temporadas?<\/b>\s*<span class="valor">(\d+)</i.exec(t) || [])[1];
+        const temporadas = Math.min(parseInt(tempsDeclaradas || '1', 10) || 1, 8);
+        for (const idP of idsPost) {
+          for (let s = 1; s <= temporadas && !eps.length; s++) {
+            try {
+              const rA = await traerPagina(BASE_DEN + '/wp-admin/admin-ajax.php?action=action_select_season&season=' + s + '&postID=' + idP, 9000);
+              const tA = rA && rA.ok ? String(rA.text) : '';
+              if (!tA || tA.length < 60) continue;
+              const reA = new RegExp('(?:tvshows|movies)\\/' + esc + '\\/(\\d+)x(\\d+)', 'gi');
+              let mA;
+              while ((mA = reA.exec(tA)) !== null) {
+                const s2 = parseInt(mA[1], 10) || 1;
+                const n2 = parseInt(mA[2], 10);
+                const ll = s2 + '-' + n2;
+                if (!vistos[ll]) { vistos[ll] = 1; eps.push({ season: s2, number: n2, ref: 'den:/tvshows/' + esc + '/' + s2 + 'x' + n2 + '/', title: 'Episodio ' + n2 }); }
+              }
+              if (eps.length) log('den episodios ' + slug + ': el ajax (postID ' + idP + ', temporada ' + s + ') confesó ' + eps.length + ' capítulos');
+            } catch (eA) { log('den episodios ' + slug + ': el ajax (postID ' + idP + ') no pudo (' + ((eA && eA.code) || eA) + ')'); }
+          }
+          if (eps.length) break;
+        }
+      }
+      /* v0.3.38 «el total declarado»: la ficha confiesa «Temporadas N» y
+       * «Episodios M» (campos propios de DooPlay, vistos en la sonda:
+       * mi-destino-es-amarte → 1 temporada, 20 episodios). Si nadie pescó,
+       * se genera la lista con el formato estándar DooPlay
+       * /tvshows/<slug>/<T>x<E>/; los capítulos sin estrenar darán error
+       * honesto al abrirlos. */
+      if (!eps.length) {
+        const tempM = /Temporadas?<\/b>\s*<span class="valor">(\d+)</i.exec(t);
+        const epM = /Episodios<\/b>\s*<span class="valor">(\d+)</i.exec(t);
+        const temps = Math.min(parseInt((tempM || [])[1] || '1', 10) || 1, 8);
+        const total = parseInt((epM || [])[1] || '0', 10) || 0;
+        if (total > 0 && total <= 500) {
+          const porTemp = Math.floor(total / temps);
+          for (let s = 1; s <= temps; s++) {
+            const desde = porTemp * (s - 1) + 1;
+            const hasta = s === temps ? total : porTemp * s;
+            for (let n = desde; n <= hasta; n++) {
+              const ll = s + '-' + n;
+              if (!vistos[ll]) { vistos[ll] = 1; eps.push({ season: s, number: n, ref: 'den:/tvshows/' + esc + '/' + s + 'x' + n + '/', title: 'Episodio ' + n }); }
+            }
+          }
+          if (eps.length) log('den episodios ' + slug + ': generados ' + eps.length + ' capítulos del total declarado (' + total + ' eps, ' + temps + ' temporadas)');
+        }
       }
       log('den episodios ' + slug + ': ' + eps.length + ' capítulos, ficha ' + t.length + ' letras — anclas crudas: ' + ((t.match(/href\s*=\s*["'][^"']*(?:episodio|capitulo|\/ver\/|x\d)/gi) || []).slice(0, 6).join(' | ').slice(0, 400)));
     } else log('den episodios ' + slug + ': la ficha no confesó (' + motivoDeR(r) + ')');
