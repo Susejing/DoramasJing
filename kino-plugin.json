@@ -1,7 +1,7 @@
 {
   "id": "doramasjing",
   "name": "DoramasJing",
-  "version": "0.3.40",
+  "version": "0.3.41",
   "apiVersion": 20,
   "entry": "plugin.js",
   "description": "Doramas en latino y subtitulado: búsqueda, Inicio, fichas, episodios y reproductor. Fuentes: Kdramas.lat, DoramasYT, Doramasflix y DoramasEnLatino (títulos en latino). La 0.3.40 completa listados y trae la lista real de DoramasEnLatino. El sello de Susejing.",
@@ -138,5 +138,9 @@
       "menu",
       "settings"
     ]
+  },
+  "signature": {
+    "authorKey": "be399eb52081ebfee672d8dc768ee2ddb3c141a0fd55f8238c8c2290add57e7a",
+    "value": "155ec33fb800e05641806856288e8161b5e4e2bc4d7ec7107f27868c583f26b400b1a5789c2245f61b887bb67047724d1651f867042e63a008bcc4780bdf2207"
   }
 }
