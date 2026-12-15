@@ -4,6 +4,7 @@
   "version": "0.3.41",
   "apiVersion": 20,
   "entry": "plugin.js",
+  "icon": "icon.png",
   "description": "Doramas en latino y subtitulado: búsqueda, Inicio, fichas, episodios y reproductor. Fuentes: Kdramas.lat, DoramasYT, Doramasflix y DoramasEnLatino (títulos en latino). La 0.3.40 completa listados y trae la lista real de DoramasEnLatino. El sello de Susejing.",
   "author": "Susejing",
   "homepage": "https://github.com/Susejing/DoramasJing",
